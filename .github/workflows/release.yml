@@ -62,6 +62,6 @@ jobs:
           tagName: v__VERSION__
           releaseName: "LanSync v__VERSION__"
           releaseBody: "跨平台去中心化局域网文件共享与同步客户端（macOS / Windows / Linux）"
-          releaseDraft: true
+          releaseDraft: false
           prerelease: false
           args: ${{ matrix.args }}

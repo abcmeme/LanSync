@@ -1,6 +1,6 @@
 [package]
 name = "lansync-core"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "Serverless LAN UDP-discovery and encrypted read-only P2P file sync engine"
 

@@ -10,6 +10,7 @@ use chrono::Utc;
 use futures_util::TryStreamExt;
 use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
 use serde::de::DeserializeOwned;
+use std::error::Error as StdError;
 use std::time::Duration;
 use thiserror::Error;
 use tokio::io::AsyncWrite;
@@ -18,16 +19,42 @@ use tokio_util::sync::CancellationToken;
 
 #[derive(Debug, Error)]
 pub enum ClientError {
-    #[error("HTTP request failed: {0}")]
-    Http(#[from] reqwest::Error),
-    #[error("Remote peer returned HTTP status {0}")]
+    #[error("{0}")]
+    Http(String),
+    #[error("对端返回错误状态码 HTTP {0}")]
     Status(u16),
-    #[error("Crypto/integrity error: {0}")]
+    #[error("加密或完整性校验失败: {0}")]
     Crypto(#[from] CryptoError),
-    #[error("JSON parse error: {0}")]
+    #[error("数据解析失败: {0}")]
     Json(#[from] serde_json::Error),
-    #[error("Transfer cancelled")]
+    #[error("传输已取消")]
     Cancelled,
+}
+
+impl From<reqwest::Error> for ClientError {
+    fn from(err: reqwest::Error) -> Self {
+        let mut chain = vec![err.to_string()];
+        let mut cur: Option<&(dyn StdError + 'static)> = err.source();
+        while let Some(src) = cur {
+            let s = src.to_string();
+            if chain.last().map(|l| l.as_str()) != Some(s.as_str()) {
+                chain.push(s);
+            }
+            cur = src.source();
+        }
+        let detail = chain.join(" -> ");
+        let lower = detail.to_ascii_lowercase();
+        let hint = if lower.contains("no route to host") || lower.contains("os error 65") {
+            "（提示：macOS 请前往「系统设置 → 隐私与安全性 → 本地网络」开启 LanSync 权限；如仍不通请检查是否开启了路由器无线隔离）"
+        } else if lower.contains("connection refused") || lower.contains("os error 61") {
+            "（提示：对端端口未就绪或被防火墙拦截，请确认对方 LanSync 正在运行并放行防火墙）"
+        } else if lower.contains("timed out") || err.is_timeout() {
+            "（提示：连接超时，请检查双方防火墙或局域网连通性）"
+        } else {
+            ""
+        };
+        ClientError::Http(format!("{}{}", detail, hint))
+    }
 }
 
 #[derive(Clone)]
@@ -43,7 +70,11 @@ impl Default for PeerClient {
 
 impl PeerClient {
     pub fn new() -> Self {
+        // CRITICAL: Always bypass OS/env HTTP & SOCKS proxies (Clash/Surge/V2Ray/etc.)
+        // because LanSync communicates directly with peers over private LAN IPs.
         let http = reqwest::Client::builder()
+            .no_proxy()
+            .tcp_nodelay(true)
             .connect_timeout(Duration::from_secs(6))
             .pool_idle_timeout(Duration::from_secs(30))
             .build()

@@ -11,18 +11,33 @@ pub const BEACON_INTERVAL_MS: u64 = 2000;
 pub const PEER_TIMEOUT_MS: i64 = 9000;
 pub const MAX_CLOCK_SKEW_SECS: i64 = 300;
 
+fn is_virtual_tunnel_iface(name: &str, ip: Ipv4Addr) -> bool {
+    let oct = ip.octets();
+    // Skip RFC 2544 benchmark / Clash / Mihomo / Surge Fake-IP TUN range (198.18.0.0/15)
+    if oct[0] == 198 && (oct[1] == 18 || oct[1] == 19) {
+        return true;
+    }
+    let lower = name.to_ascii_lowercase();
+    lower.starts_with("utun")
+        || lower.starts_with("tun")
+        || lower.starts_with("tap")
+        || lower.starts_with("awdl")
+        || lower.starts_with("llw")
+        || lower.starts_with("bridge")
+}
+
 /// List all non-loopback active IPv4 network interfaces with their subnet broadcast addresses.
 pub fn list_ipv4_interfaces() -> Vec<LocalNetworkInterface> {
     let Ok(ifaces) = if_addrs::get_if_addrs() else {
         return Vec::new();
     };
-    let mut result = Vec::new();
+    let mut primary = Vec::new();
+    let mut fallback = Vec::new();
     for iface in ifaces {
         if iface.is_loopback() {
             continue;
         }
         if let if_addrs::IfAddr::V4(v4) = iface.addr {
-            // Skip link-local 169.254.x.x if possible, or keep as fallback
             let ip = v4.ip;
             if ip.is_link_local() {
                 continue;
@@ -31,14 +46,23 @@ pub fn list_ipv4_interfaces() -> Vec<LocalNetworkInterface> {
                 .broadcast
                 .map(|b| b.to_string())
                 .or_else(|| compute_subnet_broadcast(ip, v4.netmask).map(|b| b.to_string()));
-            result.push(LocalNetworkInterface {
-                name: iface.name,
+            let entry = LocalNetworkInterface {
+                name: iface.name.clone(),
                 ip: ip.to_string(),
                 broadcast,
-            });
+            };
+            if is_virtual_tunnel_iface(&iface.name, ip) {
+                fallback.push(entry);
+            } else {
+                primary.push(entry);
+            }
         }
     }
-    result
+    if primary.is_empty() {
+        fallback
+    } else {
+        primary
+    }
 }
 
 fn compute_subnet_broadcast(ip: Ipv4Addr, netmask: Ipv4Addr) -> Option<Ipv4Addr> {

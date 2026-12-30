@@ -1,6 +1,6 @@
 [package]
 name = "lansync"
-version = "0.1.0"
+version = "0.1.1"
 description = "去中心化局域网文件共享与同步工具 (macOS / Windows / Linux)"
 authors = ["LanSync"]
 edition = "2021"

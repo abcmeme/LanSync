@@ -1993,7 +1993,7 @@ dependencies = [
 
 [[package]]
 name = "lansync"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "lansync-core",
  "serde",
@@ -2009,7 +2009,7 @@ dependencies = [
 
 [[package]]
 name = "lansync-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "axum",
  "bytes",

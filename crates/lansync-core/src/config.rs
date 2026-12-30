@@ -1,4 +1,6 @@
-use crate::protocol::{ConflictStrategy, SharedFolder, DEFAULT_SHARE_CODE, DEFAULT_UDP_PORT};
+use crate::protocol::{
+    ConflictStrategy, SharedFolder, DEFAULT_SHARE_CODE, DEFAULT_TCP_PORT, DEFAULT_UDP_PORT,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -113,7 +115,7 @@ impl AppConfig {
             auto_sync_interval_secs: 15,
             conflict_strategy: ConflictStrategy::Overwrite,
             udp_port: DEFAULT_UDP_PORT,
-            tcp_port: 0,
+            tcp_port: DEFAULT_TCP_PORT,
             auto_sync_peers: HashMap::new(),
         }
     }

@@ -3,6 +3,7 @@ use std::collections::HashMap;
 
 pub const PROTOCOL_VERSION: u8 = 1;
 pub const DEFAULT_UDP_PORT: u16 = 45872;
+pub const DEFAULT_TCP_PORT: u16 = 45873;
 pub const DEFAULT_SHARE_CODE: &str = "LANSYNC-8888";
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
