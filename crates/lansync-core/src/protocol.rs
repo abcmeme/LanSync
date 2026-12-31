@@ -1,3 +1,5 @@
+//! Shared wire protocol messages, DTOs, and real-time events.
+
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -6,19 +8,14 @@ pub const DEFAULT_UDP_PORT: u16 = 45872;
 pub const DEFAULT_TCP_PORT: u16 = 45873;
 pub const DEFAULT_SHARE_CODE: &str = "LANSYNC-8888";
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ConflictStrategy {
-    /// Overwrite local backup copy when remote file changes (default)
+    /// Overwrite local backup copy when remote file changes (default).
+    #[default]
     Overwrite,
-    /// Preserve existing local file and save updated remote file with timestamp suffix
+    /// Preserve existing local file and save updated remote file with timestamp suffix.
     KeepBoth,
-}
-
-impl Default for ConflictStrategy {
-    fn default() -> Self {
-        Self::Overwrite
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

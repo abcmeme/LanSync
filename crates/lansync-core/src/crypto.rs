@@ -1,3 +1,6 @@
+//! Share-code key derivation (PBKDF2-HMAC-SHA256), HMAC signing, and 64 KiB
+//! framed ChaCha20-Poly1305 authenticated stream encryption with SHA-256 EOF verification.
+
 use chacha20poly1305::{
     aead::{Aead, KeyInit, Payload},
     ChaCha20Poly1305, Nonce,
@@ -97,7 +100,10 @@ pub fn build_http_auth_message(
     ts: i64,
     nonce: &str,
 ) -> String {
-    format!("{}\n{}\n{}\n{}\n{}", method, path_and_query, node_id, ts, nonce)
+    format!(
+        "{}\n{}\n{}\n{}\n{}",
+        method, path_and_query, node_id, ts, nonce
+    )
 }
 
 fn chunk_nonce(index: u64) -> [u8; 12] {
@@ -141,7 +147,11 @@ pub fn encrypt_frame(
 }
 
 /// Encrypt an entire byte slice (e.g. JSON response) using the same authenticated framed stream format.
-pub fn encrypt_framed_bytes(keys: &ShareKeys, nonce_hex: &str, plaintext: &[u8]) -> Result<Vec<u8>, CryptoError> {
+pub fn encrypt_framed_bytes(
+    keys: &ShareKeys,
+    nonce_hex: &str,
+    plaintext: &[u8],
+) -> Result<Vec<u8>, CryptoError> {
     let cipher = keys.derive_request_cipher(nonce_hex);
     let mut hasher = Sha256::new();
     let mut out = Vec::with_capacity(plaintext.len() + 128);
@@ -161,7 +171,11 @@ pub fn encrypt_framed_bytes(keys: &ShareKeys, nonce_hex: &str, plaintext: &[u8])
 }
 
 /// Decrypt a complete framed byte buffer and verify its SHA-256 EOF frame.
-pub fn decrypt_framed_bytes(keys: &ShareKeys, nonce_hex: &str, wire: &[u8]) -> Result<Vec<u8>, CryptoError> {
+pub fn decrypt_framed_bytes(
+    keys: &ShareKeys,
+    nonce_hex: &str,
+    wire: &[u8],
+) -> Result<Vec<u8>, CryptoError> {
     let cipher = keys.derive_request_cipher(nonce_hex);
     let mut hasher = Sha256::new();
     let mut out = Vec::new();
@@ -172,7 +186,8 @@ pub fn decrypt_framed_bytes(keys: &ShareKeys, nonce_hex: &str, wire: &[u8]) -> R
         if pos + 5 > wire.len() {
             return Err(CryptoError::InvalidFrame("truncated frame header".into()));
         }
-        let len = u32::from_le_bytes([wire[pos], wire[pos + 1], wire[pos + 2], wire[pos + 3]]) as usize;
+        let len =
+            u32::from_le_bytes([wire[pos], wire[pos + 1], wire[pos + 2], wire[pos + 3]]) as usize;
         let frame_type = wire[pos + 4];
         pos += 5;
 
@@ -206,19 +221,26 @@ pub fn decrypt_framed_bytes(keys: &ShareKeys, nonce_hex: &str, wire: &[u8]) -> R
             }
             FRAME_TYPE_EOF_HASH => {
                 if plaintext.len() != 32 {
-                    return Err(CryptoError::InvalidFrame("invalid eof digest length".into()));
+                    return Err(CryptoError::InvalidFrame(
+                        "invalid eof digest length".into(),
+                    ));
                 }
                 let actual = hasher.finalize();
                 if actual.as_slice() != plaintext.as_slice() {
                     return Err(CryptoError::IntegrityMismatch);
                 }
                 if pos != wire.len() {
-                    return Err(CryptoError::InvalidFrame("trailing bytes after EOF frame".into()));
+                    return Err(CryptoError::InvalidFrame(
+                        "trailing bytes after EOF frame".into(),
+                    ));
                 }
                 return Ok(out);
             }
             other => {
-                return Err(CryptoError::InvalidFrame(format!("unknown frame type {}", other)));
+                return Err(CryptoError::InvalidFrame(format!(
+                    "unknown frame type {}",
+                    other
+                )));
             }
         }
     }
@@ -296,7 +318,10 @@ where
                 return Ok((hex::encode(actual), total_written));
             }
             other => {
-                return Err(CryptoError::InvalidFrame(format!("unknown frame type {}", other)));
+                return Err(CryptoError::InvalidFrame(format!(
+                    "unknown frame type {}",
+                    other
+                )));
             }
         }
     }

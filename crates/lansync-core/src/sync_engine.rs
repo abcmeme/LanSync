@@ -1,7 +1,9 @@
+//! Incremental pull/backup sync planner, transfer worker, and progress tracker.
+
 use crate::catalog::{
     metadata_mtime_ms, rel_path_to_safe_local_buf, sanitize_path_component, SYNCED_DIR_MARKER,
 };
-use crate::client::{ClientError, PeerClient};
+use crate::client::{ClientError, PeerClient, PeerEndpoint};
 use crate::config::AppConfig;
 use crate::crypto::ShareKeys;
 use crate::protocol::{
@@ -99,10 +101,7 @@ struct ActiveJob {
 
 pub enum SyncScope {
     FullPeer,
-    Folder {
-        share_id: String,
-        rel_path: String,
-    },
+    Folder { share_id: String, rel_path: String },
     Selection(Vec<SyncSelectionItem>),
 }
 
@@ -146,7 +145,7 @@ impl SyncManager {
     pub async fn list_active_jobs(&self) -> Vec<SyncJobSnapshot> {
         let guard = self.active_jobs.read().await;
         let mut jobs: Vec<_> = guard.values().map(|a| a.snapshot.clone()).collect();
-        jobs.sort_by(|a, b| b.started_at_ms.cmp(&a.started_at_ms));
+        jobs.sort_by_key(|j| std::cmp::Reverse(j.started_at_ms));
         jobs
     }
 
@@ -312,7 +311,9 @@ impl SyncManager {
 
         on_peer_state_change();
         if trigger != SyncTrigger::AutoSync {
-            let _ = self.event_tx.send(CoreEvent::SyncProgress(initial_snapshot));
+            let _ = self
+                .event_tx
+                .send(CoreEvent::SyncProgress(initial_snapshot));
         }
 
         let manager = Arc::clone(self);
@@ -357,11 +358,18 @@ impl SyncManager {
             }
         };
 
+        let ep = PeerEndpoint {
+            ip: &peer.ip,
+            port: peer.tcp_port,
+            self_node_id: &config.node_id,
+            keys: &keys,
+        };
+
         // 1. Collect manifest of remote files to consider
         let manifest_result: Result<(Vec<RemoteFileManifestItem>, u64), String> = match scope {
             SyncScope::FullPeer => self
                 .client
-                .fetch_manifest(&peer.ip, peer.tcp_port, None, None, &config.node_id, &keys)
+                .fetch_manifest(ep, None, None)
                 .await
                 .map(|m| (m.files, m.catalog_rev))
                 .map_err(|e| format!("获取远端文件清单失败: {}", e)),
@@ -372,14 +380,7 @@ impl SyncManager {
                     Some(rel_path.as_str())
                 };
                 self.client
-                    .fetch_manifest(
-                        &peer.ip,
-                        peer.tcp_port,
-                        Some(&share_id),
-                        rel_opt,
-                        &config.node_id,
-                        &keys,
-                    )
+                    .fetch_manifest(ep, Some(&share_id), rel_opt)
                     .await
                     .map(|m| (m.files, m.catalog_rev))
                     .map_err(|e| format!("获取目录清单失败: {}", e))
@@ -401,14 +402,7 @@ impl SyncManager {
                     };
                     match self
                         .client
-                        .fetch_manifest(
-                            &peer.ip,
-                            peer.tcp_port,
-                            Some(&sel.share_id),
-                            rel_opt,
-                            &config.node_id,
-                            &keys,
-                        )
+                        .fetch_manifest(ep, Some(&sel.share_id), rel_opt)
                         .await
                     {
                         Ok(m) => {
@@ -445,8 +439,14 @@ impl SyncManager {
                 snapshot.status = SyncJobStatus::Failed;
                 snapshot.error_message = Some(err_msg);
                 snapshot.finished_at_ms = Some(Utc::now().timestamp_millis());
-                self.finish_job(&job_id, &peer.node_id, snapshot, true, &on_peer_state_change)
-                    .await;
+                self.finish_job(
+                    &job_id,
+                    &peer.node_id,
+                    snapshot,
+                    true,
+                    &on_peer_state_change,
+                )
+                .await;
                 return;
             }
         };
@@ -482,11 +482,13 @@ impl SyncManager {
             }
         }
 
-        snapshot.total_files = snapshot.skipped_files + to_download.len() as u64 + snapshot.failed_files;
+        snapshot.total_files =
+            snapshot.skipped_files + to_download.len() as u64 + snapshot.failed_files;
         snapshot.total_bytes = to_download.iter().map(|(f, _)| f.size).sum();
 
         // Quietly finish auto-sync if nothing actually changed
-        if trigger == SyncTrigger::AutoSync && to_download.is_empty() && snapshot.failed_files == 0 {
+        if trigger == SyncTrigger::AutoSync && to_download.is_empty() && snapshot.failed_files == 0
+        {
             {
                 let mut idx = self.index.write().await;
                 idx.peers.insert(
@@ -500,24 +502,30 @@ impl SyncManager {
             }
             snapshot.status = SyncJobStatus::Completed;
             snapshot.finished_at_ms = Some(Utc::now().timestamp_millis());
-            self.finish_job(&job_id, &peer.node_id, snapshot, false, &on_peer_state_change)
-                .await;
+            self.finish_job(
+                &job_id,
+                &peer.node_id,
+                snapshot,
+                false,
+                &on_peer_state_change,
+            )
+            .await;
             return;
         }
 
         // Start active syncing state
         snapshot.status = SyncJobStatus::Syncing;
         self.update_active_snapshot(&job_id, &snapshot).await;
-        let _ = self.event_tx.send(CoreEvent::SyncProgress(snapshot.clone()));
+        let _ = self
+            .event_tx
+            .send(CoreEvent::SyncProgress(snapshot.clone()));
 
         // Create target peer directory with hidden `.lansync-synced` marker before writing files
         // so that when download_dir == shared_folder, pulled files are never re-exported outward.
-        if !to_download.is_empty() {
-            if tokio::fs::create_dir_all(&target_dir).await.is_ok() {
-                let marker = target_dir.join(SYNCED_DIR_MARKER);
-                if !marker.exists() {
-                    let _ = tokio::fs::write(&marker, peer.node_id.as_bytes()).await;
-                }
+        if !to_download.is_empty() && tokio::fs::create_dir_all(&target_dir).await.is_ok() {
+            let marker = target_dir.join(SYNCED_DIR_MARKER);
+            if !marker.exists() {
+                let _ = tokio::fs::write(&marker, peer.node_id.as_bytes()).await;
             }
         }
 
@@ -558,7 +566,9 @@ impl SyncManager {
             snapshot.current_file_bytes = 0;
             snapshot.current_file_total = item.size;
             self.update_active_snapshot(&job_id, &snapshot).await;
-            let _ = self.event_tx.send(CoreEvent::SyncProgress(snapshot.clone()));
+            let _ = self
+                .event_tx
+                .send(CoreEvent::SyncProgress(snapshot.clone()));
 
             let open_res = tokio::fs::File::create(&temp_path).await;
             let temp_file = match open_res {
@@ -583,12 +593,9 @@ impl SyncManager {
             let dl_res = self
                 .client
                 .download_file_to_writer(
-                    &peer.ip,
-                    peer.tcp_port,
+                    ep,
                     &item.share_id,
                     &item.rel_path,
-                    &config.node_id,
-                    &keys,
                     temp_file,
                     &cancel,
                     |delta| {
@@ -611,9 +618,13 @@ impl SyncManager {
                                 .unwrap_or(0.1);
                             let bps = (window_bytes as f64 / window_secs) as u64;
                             snapshot.speed_bps = bps;
-                            let rem = snapshot.total_bytes.saturating_sub(snapshot.transferred_bytes);
-                            snapshot.eta_secs = if bps > 0 { Some(rem / bps) } else { None };
-                            let _ = self.event_tx.send(CoreEvent::SyncProgress(snapshot.clone()));
+                            let rem = snapshot
+                                .total_bytes
+                                .saturating_sub(snapshot.transferred_bytes);
+                            snapshot.eta_secs = rem.checked_div(bps);
+                            let _ = self
+                                .event_tx
+                                .send(CoreEvent::SyncProgress(snapshot.clone()));
                             last_emit = now;
                         }
                     },
@@ -648,7 +659,8 @@ impl SyncManager {
                         snapshot.completed_files += 1;
                         {
                             let mut idx = self.index.write().await;
-                            let key = SyncIndex::file_key(&peer.node_id, &item.share_id, &item.rel_path);
+                            let key =
+                                SyncIndex::file_key(&peer.node_id, &item.share_id, &item.rel_path);
                             idx.files.insert(
                                 key,
                                 SyncIndexEntry {
@@ -673,7 +685,9 @@ impl SyncManager {
                         );
                     }
                     self.update_active_snapshot(&job_id, &snapshot).await;
-                    let _ = self.event_tx.send(CoreEvent::SyncProgress(snapshot.clone()));
+                    let _ = self
+                        .event_tx
+                        .send(CoreEvent::SyncProgress(snapshot.clone()));
                 }
                 Err(ClientError::Cancelled) => {
                     let _ = tokio::fs::remove_file(&temp_path).await;
@@ -695,7 +709,9 @@ impl SyncManager {
                         },
                     );
                     self.update_active_snapshot(&job_id, &snapshot).await;
-                    let _ = self.event_tx.send(CoreEvent::SyncProgress(snapshot.clone()));
+                    let _ = self
+                        .event_tx
+                        .send(CoreEvent::SyncProgress(snapshot.clone()));
                 }
             }
         }
@@ -723,7 +739,8 @@ impl SyncManager {
                 snapshot.error_message = Some(format!("{} 个文件同步失败", snapshot.failed_files));
             } else {
                 snapshot.status = SyncJobStatus::Failed;
-                snapshot.error_message = Some(format!("全部 {} 个文件同步失败", snapshot.failed_files));
+                snapshot.error_message =
+                    Some(format!("全部 {} 个文件同步失败", snapshot.failed_files));
             }
         }
 
@@ -744,8 +761,14 @@ impl SyncManager {
             idx.save(&self.config_dir);
         }
 
-        self.finish_job(&job_id, &peer.node_id, snapshot, true, &on_peer_state_change)
-            .await;
+        self.finish_job(
+            &job_id,
+            &peer.node_id,
+            snapshot,
+            true,
+            &on_peer_state_change,
+        )
+        .await;
     }
 
     async fn update_active_snapshot(&self, job_id: &str, snapshot: &SyncJobSnapshot) {

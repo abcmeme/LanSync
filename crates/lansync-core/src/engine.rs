@@ -1,6 +1,10 @@
+//! Top-level `LanSyncEngine` orchestrating UDP discovery, the read-only P2P server,
+//! filesystem watcher, incremental sync jobs, and the auto-sync scheduler.
+
 use crate::catalog::{
     list_share_tree, resolve_read_only_path, sanitize_path_component, CatalogSnapshot,
 };
+use crate::client::PeerEndpoint;
 use crate::config::{
     current_os_name, default_config_dir, detect_os_device_name, detect_os_username, AppConfig,
 };
@@ -8,7 +12,7 @@ use crate::crypto::ShareKeys;
 use crate::discovery::{
     bind_udp_discovery_socket, bind_udp_sender_socket, build_signed_beacon,
     collect_broadcast_targets, list_ipv4_interfaces, should_replace_peer_ip, verify_beacon,
-    BEACON_INTERVAL_MS, PEER_TIMEOUT_MS,
+    BeaconParams, BEACON_INTERVAL_MS, PEER_TIMEOUT_MS,
 };
 use crate::protocol::{
     ConflictStrategy, CoreEvent, LocalNodeStatus, PeerInfo, RemoteShareInfo, RemoteTreeResponse,
@@ -258,7 +262,10 @@ impl LanSyncEngine {
         Ok(status)
     }
 
-    pub async fn update_share_code(&self, share_code: String) -> Result<LocalNodeStatus, EngineError> {
+    pub async fn update_share_code(
+        &self,
+        share_code: String,
+    ) -> Result<LocalNodeStatus, EngineError> {
         let trimmed = share_code.trim().to_string();
         let new_keys = ShareKeys::derive(&trimmed);
         {
@@ -433,11 +440,9 @@ impl LanSyncEngine {
 
         {
             let mut cfg = self.config.write().await;
-            if cfg
-                .shared_folders
-                .iter()
-                .any(|s| std::fs::canonicalize(&s.path).ok().as_deref() == Some(canonical.as_path()))
-            {
+            if cfg.shared_folders.iter().any(|s| {
+                std::fs::canonicalize(&s.path).ok().as_deref() == Some(canonical.as_path())
+            }) {
                 return Err(EngineError::Message("该文件夹已在共享列表中".into()));
             }
             cfg.shared_folders.push(SharedFolder {
@@ -570,7 +575,10 @@ impl LanSyncEngine {
         out
     }
 
-    async fn resolve_peer_and_keys(&self, peer_id: &str) -> Result<(PeerInfo, AppConfig, ShareKeys), EngineError> {
+    async fn resolve_peer_and_keys(
+        &self,
+        peer_id: &str,
+    ) -> Result<(PeerInfo, AppConfig, ShareKeys), EngineError> {
         let keys = self
             .keys
             .read()
@@ -586,7 +594,10 @@ impl LanSyncEngine {
         Ok((peer, cfg, keys))
     }
 
-    pub async fn browse_local_tree(&self, rel_path: &str) -> Result<RemoteTreeResponse, EngineError> {
+    pub async fn browse_local_tree(
+        &self,
+        rel_path: &str,
+    ) -> Result<RemoteTreeResponse, EngineError> {
         let share = {
             let cfg = self.config.read().await;
             cfg.primary_shared_folder().cloned()
@@ -658,7 +669,9 @@ impl LanSyncEngine {
                 let mut dst = target_dir.join(&clean_name);
 
                 // Skip copying onto itself
-                if let (Ok(c_src), Ok(c_dst)) = (std::fs::canonicalize(&src), std::fs::canonicalize(&dst)) {
+                if let (Ok(c_src), Ok(c_dst)) =
+                    (std::fs::canonicalize(&src), std::fs::canonicalize(&dst))
+                {
                     if c_src == c_dst {
                         continue;
                     }
@@ -713,12 +726,21 @@ impl LanSyncEngine {
         Ok(started)
     }
 
-    pub async fn browse_peer_shares(&self, peer_id: &str) -> Result<Vec<RemoteShareInfo>, EngineError> {
+    pub async fn browse_peer_shares(
+        &self,
+        peer_id: &str,
+    ) -> Result<Vec<RemoteShareInfo>, EngineError> {
         let (peer, cfg, keys) = self.resolve_peer_and_keys(peer_id).await?;
+        let ep = PeerEndpoint {
+            ip: &peer.ip,
+            port: peer.tcp_port,
+            self_node_id: &cfg.node_id,
+            keys: &keys,
+        };
         let mut shares = self
             .sync_manager
             .client()
-            .fetch_shares(&peer.ip, peer.tcp_port, &cfg.node_id, &keys)
+            .fetch_shares(ep)
             .await
             .map_err(|e| EngineError::Message(format!("读取对方共享目录失败: {}", e)))?;
         let dl_dir = cfg.effective_download_dir();
@@ -735,10 +757,16 @@ impl LanSyncEngine {
         rel_path: &str,
     ) -> Result<RemoteTreeResponse, EngineError> {
         let (peer, cfg, keys) = self.resolve_peer_and_keys(peer_id).await?;
+        let ep = PeerEndpoint {
+            ip: &peer.ip,
+            port: peer.tcp_port,
+            self_node_id: &cfg.node_id,
+            keys: &keys,
+        };
         let mut tree = self
             .sync_manager
             .client()
-            .fetch_tree(&peer.ip, peer.tcp_port, share_id, rel_path, &cfg.node_id, &keys)
+            .fetch_tree(ep, share_id, rel_path)
             .await
             .map_err(|e| EngineError::Message(format!("读取目录内容失败: {}", e)))?;
         let dl_dir = cfg.effective_download_dir();
@@ -748,18 +776,27 @@ impl LanSyncEngine {
         Ok(tree)
     }
 
-    pub async fn sync_peer(self: &Arc<Self>, peer_id: &str) -> Result<String, EngineError> {
-        let (peer, cfg, keys) = self.resolve_peer_and_keys(peer_id).await?;
+    fn peer_state_callback(self: &Arc<Self>) -> Arc<dyn Fn() + Send + Sync> {
         let engine = Arc::clone(self);
-        let cb: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+        Arc::new(move || {
             let eng = Arc::clone(&engine);
             tokio::spawn(async move {
                 eng.emit_peers_updated().await;
             });
-        });
+        })
+    }
 
+    pub async fn sync_peer(self: &Arc<Self>, peer_id: &str) -> Result<String, EngineError> {
+        let (peer, cfg, keys) = self.resolve_peer_and_keys(peer_id).await?;
         self.sync_manager
-            .start_sync_job(peer, cfg, keys, SyncTrigger::ManualPeer, SyncScope::FullPeer, cb)
+            .start_sync_job(
+                peer,
+                cfg,
+                keys,
+                SyncTrigger::ManualPeer,
+                SyncScope::FullPeer,
+                self.peer_state_callback(),
+            )
             .await
             .map_err(EngineError::Message)?
             .ok_or_else(|| EngineError::Message("同步任务未能启动".into()))
@@ -772,14 +809,6 @@ impl LanSyncEngine {
         rel_path: String,
     ) -> Result<String, EngineError> {
         let (peer, cfg, keys) = self.resolve_peer_and_keys(peer_id).await?;
-        let engine = Arc::clone(self);
-        let cb: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
-            let eng = Arc::clone(&engine);
-            tokio::spawn(async move {
-                eng.emit_peers_updated().await;
-            });
-        });
-
         self.sync_manager
             .start_sync_job(
                 peer,
@@ -787,7 +816,7 @@ impl LanSyncEngine {
                 keys,
                 SyncTrigger::ManualFolder,
                 SyncScope::Folder { share_id, rel_path },
-                cb,
+                self.peer_state_callback(),
             )
             .await
             .map_err(EngineError::Message)?
@@ -808,16 +837,15 @@ impl LanSyncEngine {
             SyncTrigger::ManualSelection
         };
         let (peer, cfg, keys) = self.resolve_peer_and_keys(peer_id).await?;
-        let engine = Arc::clone(self);
-        let cb: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
-            let eng = Arc::clone(&engine);
-            tokio::spawn(async move {
-                eng.emit_peers_updated().await;
-            });
-        });
-
         self.sync_manager
-            .start_sync_job(peer, cfg, keys, trigger, SyncScope::Selection(items), cb)
+            .start_sync_job(
+                peer,
+                cfg,
+                keys,
+                trigger,
+                SyncScope::Selection(items),
+                self.peer_state_callback(),
+            )
             .await
             .map_err(EngineError::Message)?
             .ok_or_else(|| EngineError::Message("同步任务未能启动".into()))
@@ -863,15 +891,17 @@ impl LanSyncEngine {
         let cfg = self.config.read().await.clone();
         let cat = self.catalog.read().await.clone();
         let beacon = build_signed_beacon(
-            msg_type,
-            &cfg.node_id,
-            &cfg.username,
-            &cfg.device_name,
-            self.bound_tcp_port,
-            cat.catalog_rev,
-            cat.enabled_share_count,
-            cat.total_files,
-            cat.total_bytes,
+            BeaconParams {
+                msg_type,
+                node_id: &cfg.node_id,
+                username: &cfg.username,
+                device_name: &cfg.device_name,
+                tcp_port: self.bound_tcp_port,
+                catalog_rev: cat.catalog_rev,
+                share_count: cat.enabled_share_count,
+                file_count: cat.total_files,
+                total_bytes: cat.total_bytes,
+            },
             &keys,
         );
         let Ok(payload) = serde_json::to_vec(&beacon) else {
@@ -1048,27 +1078,32 @@ impl LanSyncEngine {
         tokio::spawn(async move {
             let (fs_tx, mut fs_rx) = mpsc::channel::<()>(32);
 
-            let build_watcher = |paths: Vec<PathBuf>, tx: mpsc::Sender<()>| -> Option<RecommendedWatcher> {
-                let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
-                    if let Ok(event) = res {
-                        let relevant = matches!(
-                            event.kind,
-                            EventKind::Create(_) | EventKind::Modify(_) | EventKind::Remove(_) | EventKind::Any
-                        );
-                        if relevant {
-                            let _ = tx.try_send(());
+            let build_watcher =
+                |paths: Vec<PathBuf>, tx: mpsc::Sender<()>| -> Option<RecommendedWatcher> {
+                    let mut watcher =
+                        notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
+                            if let Ok(event) = res {
+                                let relevant = matches!(
+                                    event.kind,
+                                    EventKind::Create(_)
+                                        | EventKind::Modify(_)
+                                        | EventKind::Remove(_)
+                                        | EventKind::Any
+                                );
+                                if relevant {
+                                    let _ = tx.try_send(());
+                                }
+                            }
+                        })
+                        .ok()?;
+
+                    for path in paths {
+                        if path.exists() && path.is_dir() {
+                            let _ = watcher.watch(&path, RecursiveMode::Recursive);
                         }
                     }
-                })
-                .ok()?;
-
-                for path in paths {
-                    if path.exists() && path.is_dir() {
-                        let _ = watcher.watch(&path, RecursiveMode::Recursive);
-                    }
-                }
-                Some(watcher)
-            };
+                    Some(watcher)
+                };
 
             let collect_paths = || async {
                 let cfg = engine.config.read().await;
@@ -1142,13 +1177,6 @@ impl LanSyncEngine {
                     }
                 }
             }
-            let eng = Arc::clone(self);
-            let cb: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
-                let e = Arc::clone(&eng);
-                tokio::spawn(async move {
-                    e.emit_peers_updated().await;
-                });
-            });
             let _ = self
                 .sync_manager
                 .start_sync_job(
@@ -1157,7 +1185,7 @@ impl LanSyncEngine {
                     keys.clone(),
                     SyncTrigger::AutoSync,
                     SyncScope::FullPeer,
-                    cb,
+                    self.peer_state_callback(),
                 )
                 .await;
         }

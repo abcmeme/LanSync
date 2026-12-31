@@ -1,3 +1,5 @@
+//! Read-only shared folder catalog, strict path-traversal guard, and anti-loop filtering.
+
 use crate::protocol::{
     RemoteDirEntry, RemoteFileManifestItem, RemoteShareInfo, RemoteTreeResponse, SharedFolder,
     SharedFolderSummary,
@@ -98,7 +100,8 @@ pub fn rel_path_to_safe_local_buf(rel: &str) -> Result<PathBuf, CatalogError> {
         let clean = sanitize_path_component(&seg);
         let p = Path::new(&clean);
         // Double check via std::path::Component
-        if p.components().count() != 1 || !matches!(p.components().next(), Some(Component::Normal(_)))
+        if p.components().count() != 1
+            || !matches!(p.components().next(), Some(Component::Normal(_)))
         {
             return Err(CatalogError::InvalidPath(format!(
                 "unsafe component '{}'",
@@ -112,7 +115,10 @@ pub fn rel_path_to_safe_local_buf(rel: &str) -> Result<PathBuf, CatalogError> {
 
 /// Strictly resolve a client-supplied relative path inside a shared folder root.
 /// Blocks `..`, absolute paths, drive letters, and symlinks escaping the share root.
-pub fn resolve_read_only_path(share_root: &Path, rel_path: &str) -> Result<(PathBuf, String), CatalogError> {
+pub fn resolve_read_only_path(
+    share_root: &Path,
+    rel_path: &str,
+) -> Result<(PathBuf, String), CatalogError> {
     if !share_root.exists() || !share_root.is_dir() {
         return Err(CatalogError::ShareUnavailable);
     }
@@ -231,7 +237,10 @@ pub fn scan_folder_stats(root: &Path) -> FolderStats {
 }
 
 /// List immediate children of a shared folder directory for the remote file explorer.
-pub fn list_share_tree(share: &SharedFolder, rel_path: &str) -> Result<RemoteTreeResponse, CatalogError> {
+pub fn list_share_tree(
+    share: &SharedFolder,
+    rel_path: &str,
+) -> Result<RemoteTreeResponse, CatalogError> {
     if !share.enabled {
         return Err(CatalogError::ShareUnavailable);
     }
@@ -283,9 +292,11 @@ pub fn list_share_tree(share: &SharedFolder, rel_path: &str) -> Result<RemoteTre
 
     // Directories first, then alphabetical case-insensitive
     entries.sort_by(|a, b| {
-        b.is_dir
-            .cmp(&a.is_dir)
-            .then_with(|| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()))
+        b.is_dir.cmp(&a.is_dir).then_with(|| {
+            a.name
+                .to_ascii_lowercase()
+                .cmp(&b.name.to_ascii_lowercase())
+        })
     });
 
     Ok(RemoteTreeResponse {

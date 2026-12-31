@@ -2,6 +2,8 @@
 name = "lansync-core"
 version = "0.1.4"
 edition = "2021"
+license = "MIT"
+repository = "https://github.com/abcmeme/LanSync"
 description = "Serverless LAN UDP-discovery and encrypted read-only P2P file sync engine"
 
 [dependencies]

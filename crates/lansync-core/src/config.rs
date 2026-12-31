@@ -1,3 +1,5 @@
+//! Persistent configuration and cross-platform OS identity detection (`whoami`).
+
 use crate::protocol::{
     ConflictStrategy, SharedFolder, DEFAULT_SHARE_CODE, DEFAULT_TCP_PORT, DEFAULT_UDP_PORT,
 };
@@ -135,7 +137,10 @@ impl AppConfig {
         self.download_dir.clone()
     }
 
-    pub fn load_or_create(config_dir: &Path, default_data_base: Option<&Path>) -> Result<Self, ConfigError> {
+    pub fn load_or_create(
+        config_dir: &Path,
+        default_data_base: Option<&Path>,
+    ) -> Result<Self, ConfigError> {
         std::fs::create_dir_all(config_dir)?;
         let path = config_dir.join("config.json");
         if path.exists() {
@@ -176,7 +181,10 @@ impl AppConfig {
                     return Ok(cfg);
                 }
                 Err(e) => {
-                    tracing::warn!("Failed to parse existing config.json ({}), recreating defaults", e);
+                    tracing::warn!(
+                        "Failed to parse existing config.json ({}), recreating defaults",
+                        e
+                    );
                 }
             }
         }

@@ -1,8 +1,10 @@
 [package]
 name = "lansync"
 version = "0.1.4"
-description = "去中心化局域网文件共享与同步工具 (macOS / Windows / Linux)"
-authors = ["LanSync"]
+license = "MIT"
+repository = "https://github.com/abcmeme/LanSync"
+description = "Serverless cross-platform LAN file sharing and read-only sync desktop app"
+authors = ["LanSync Contributors"]
 edition = "2021"
 
 [lib]

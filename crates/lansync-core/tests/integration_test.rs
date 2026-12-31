@@ -55,10 +55,16 @@ async fn test_udp_discovery_share_code_isolation_and_identity_edit() {
     let found = wait_until(Duration::from_secs(6), || async {
         let pa = node_a.list_peers().await;
         let pb = node_b.list_peers().await;
-        pa.len() == 1 && pb.len() == 1 && pa[0].device_name == "Bob-Win" && pb[0].device_name == "Alice-Mac"
+        pa.len() == 1
+            && pb.len() == 1
+            && pa[0].device_name == "Bob-Win"
+            && pb[0].device_name == "Alice-Mac"
     })
     .await;
-    assert!(found, "Peers with identical share code should discover each other via UDP broadcast");
+    assert!(
+        found,
+        "Peers with identical share code should discover each other via UDP broadcast"
+    );
 
     // Verify C sees nobody and A/B do not see C
     assert!(node_c.list_peers().await.is_empty());
@@ -75,7 +81,10 @@ async fn test_udp_discovery_share_code_isolation_and_identity_edit() {
         pb.len() == 1 && pb[0].username == "alice-pro" && pb[0].device_name == "Studio-MacBook"
     })
     .await;
-    assert!(updated, "Peer B should observe updated username and device name");
+    assert!(
+        updated,
+        "Peer B should observe updated username and device name"
+    );
 
     // Now switch Charlie to the same share code
     node_c.update_share_code("TEAM-999".into()).await.unwrap();
@@ -83,7 +92,10 @@ async fn test_udp_discovery_share_code_isolation_and_identity_edit() {
         node_a.list_peers().await.len() == 2 && node_c.list_peers().await.len() == 2
     })
     .await;
-    assert!(c_joined, "Peer C should join LAN group after switching share code");
+    assert!(
+        c_joined,
+        "Peer C should join LAN group after switching share code"
+    );
 
     // Graceful shutdown sends UDP "bye"
     node_c.shutdown().await;
@@ -91,7 +103,10 @@ async fn test_udp_discovery_share_code_isolation_and_identity_edit() {
         node_a.list_peers().await.len() == 1
     })
     .await;
-    assert!(c_left, "Peer A should remove Peer C immediately on graceful bye");
+    assert!(
+        c_left,
+        "Peer A should remove Peer C immediately on graceful bye"
+    );
 
     node_a.shutdown().await;
     node_b.shutdown().await;
@@ -106,7 +121,11 @@ async fn test_readonly_browse_manual_sync_progress_and_incremental_skip() {
     // Populate Sender's single shared folder directly with nested files + a 1.5 MB binary file
     let shared_root = data_a.path().to_path_buf();
     std::fs::create_dir_all(shared_root.join("docs")).unwrap();
-    std::fs::write(shared_root.join("docs/hello.txt"), b"Hello LanSync Encrypted World!").unwrap();
+    std::fs::write(
+        shared_root.join("docs/hello.txt"),
+        b"Hello LanSync Encrypted World!",
+    )
+    .unwrap();
     let big_data: Vec<u8> = (0..(1500 * 1024)).map(|i| ((i * 31) % 256) as u8).collect();
     std::fs::write(shared_root.join("payload.bin"), &big_data).unwrap();
     node_a.rescan_catalog().await;
@@ -132,7 +151,10 @@ async fn test_readonly_browse_manual_sync_progress_and_incremental_skip() {
     assert_eq!(root_tree.entries.len(), 2);
     assert!(root_tree.entries[0].is_dir);
     assert_eq!(root_tree.entries[0].name, "docs");
-    assert!(!root_tree.entries[1].synced, "file should show unsynced (gray dot) before sync");
+    assert!(
+        !root_tree.entries[1].synced,
+        "file should show unsynced (gray dot) before sync"
+    );
 
     // Path traversal must be rejected
     assert!(node_b
@@ -192,7 +214,10 @@ async fn test_readonly_browse_manual_sync_progress_and_incremental_skip() {
     // and on Receiver hides the `.lansync-synced` peer backup directory
     let local_a = node_a.browse_local_tree("").await.unwrap();
     assert_eq!(local_a.entries.len(), 2);
-    assert!(local_a.entries.iter().all(|e| e.synced && e.local_path.is_some()));
+    assert!(local_a
+        .entries
+        .iter()
+        .all(|e| e.synced && e.local_path.is_some()));
 
     let local_b = node_b.browse_local_tree("").await.unwrap();
     assert!(
@@ -293,7 +318,13 @@ async fn test_reactive_auto_sync_and_keep_both_conflict_strategy() {
 
     // Enable Auto-Sync with KeepBoth conflict policy on Node B
     node_b
-        .update_settings(None, None, Some(true), Some(5), Some(ConflictStrategy::KeepBoth))
+        .update_settings(
+            None,
+            None,
+            Some(true),
+            Some(5),
+            Some(ConflictStrategy::KeepBoth),
+        )
         .await
         .unwrap();
 
@@ -311,14 +342,19 @@ async fn test_reactive_auto_sync_and_keep_both_conflict_strategy() {
 
     let peer_a = node_b.list_peers().await.remove(0);
     let status_b = node_b.get_status().await;
-    let peer_dir = lansync_core::sync_engine::SyncManager::peer_target_dir(&status_b.download_dir, &peer_a);
+    let peer_dir =
+        lansync_core::sync_engine::SyncManager::peer_target_dir(&status_b.download_dir, &peer_a);
     let expected_file = peer_dir.join("auto_note.txt");
 
     let synced_v1 = wait_until(Duration::from_secs(10), || async {
-        expected_file.exists() && std::fs::read(&expected_file).ok().as_deref() == Some(b"version 1")
+        expected_file.exists()
+            && std::fs::read(&expected_file).ok().as_deref() == Some(b"version 1")
     })
     .await;
-    assert!(synced_v1, "Auto-sync should automatically pull newly created file");
+    assert!(
+        synced_v1,
+        "Auto-sync should automatically pull newly created file"
+    );
 
     // Wait slightly so mtime differs clearly, then update the file on Host
     tokio::time::sleep(Duration::from_secs(3)).await;

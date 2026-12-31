@@ -1,6 +1,8 @@
+//! Thin Tauri 2 IPC bridge exposing `lansync-core` commands and real-time events to the UI.
+
 use lansync_core::{
     ConflictStrategy, CoreEvent, EngineOptions, LanSyncEngine, LocalNodeStatus, PeerInfo,
-    RemoteShareInfo, RemoteTreeResponse, SharedFolderSummary, SyncJobSnapshot, SyncSelectionItem,
+    RemoteShareInfo, RemoteTreeResponse, SyncJobSnapshot, SyncSelectionItem,
 };
 use std::path::Path;
 use std::sync::Arc;
@@ -96,64 +98,6 @@ async fn set_peer_auto_sync(
     state
         .engine
         .set_peer_auto_sync(peer_id, enabled)
-        .await
-        .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-async fn list_shared_folders(
-    state: State<'_, AppState>,
-) -> Result<Vec<SharedFolderSummary>, String> {
-    Ok(state.engine.list_shared_folders().await)
-}
-
-#[tauri::command]
-async fn add_shared_folder(
-    state: State<'_, AppState>,
-    path: String,
-    name: Option<String>,
-) -> Result<Vec<SharedFolderSummary>, String> {
-    state
-        .engine
-        .add_shared_folder(path, name)
-        .await
-        .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-async fn remove_shared_folder(
-    state: State<'_, AppState>,
-    share_id: String,
-) -> Result<Vec<SharedFolderSummary>, String> {
-    state
-        .engine
-        .remove_shared_folder(&share_id)
-        .await
-        .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-async fn toggle_shared_folder(
-    state: State<'_, AppState>,
-    share_id: String,
-    enabled: bool,
-) -> Result<Vec<SharedFolderSummary>, String> {
-    state
-        .engine
-        .toggle_shared_folder(&share_id, enabled)
-        .await
-        .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-async fn rename_shared_folder(
-    state: State<'_, AppState>,
-    share_id: String,
-    name: String,
-) -> Result<Vec<SharedFolderSummary>, String> {
-    state
-        .engine
-        .rename_shared_folder(&share_id, name)
         .await
         .map_err(|e| e.to_string())
 }
@@ -287,16 +231,9 @@ async fn list_sync_history(state: State<'_, AppState>) -> Result<Vec<SyncJobSnap
 }
 
 #[tauri::command]
-async fn clear_sync_history(state: State<'_, AppState>) -> Result<(), String> {
-    state.engine.clear_sync_history().await;
-    Ok(())
-}
-
-#[tauri::command]
 async fn open_local_path(app: AppHandle, path: String) -> Result<(), String> {
     let p = Path::new(&path);
     if !p.exists() {
-        // Fallback to parent directory if target folder hasn't been created yet
         if let Some(parent) = p.parent() {
             if parent.exists() {
                 return app
@@ -310,6 +247,46 @@ async fn open_local_path(app: AppHandle, path: String) -> Result<(), String> {
     app.opener()
         .open_path(path, None::<&str>)
         .map_err(|e| format!("无法打开路径: {}", e))
+}
+
+fn spawn_event_bridge(engine: &Arc<LanSyncEngine>, handle: AppHandle) {
+    let mut rx = engine.subscribe_events();
+    tauri::async_runtime::spawn(async move {
+        loop {
+            match rx.recv().await {
+                Ok(event) => match event {
+                    CoreEvent::PeersUpdated(peers) => {
+                        let _ = handle.emit("lansync://peers-updated", peers);
+                    }
+                    CoreEvent::SyncProgress(job) => {
+                        let _ = handle.emit("lansync://sync-progress", job);
+                    }
+                    CoreEvent::SyncCompleted(job) => {
+                        let _ = handle.emit("lansync://sync-completed", job);
+                    }
+                    CoreEvent::CatalogUpdated {
+                        catalog_rev,
+                        total_files,
+                        total_bytes,
+                    } => {
+                        let _ = handle.emit(
+                            "lansync://catalog-updated",
+                            serde_json::json!({
+                                "catalog_rev": catalog_rev,
+                                "total_files": total_files,
+                                "total_bytes": total_bytes,
+                            }),
+                        );
+                    }
+                    CoreEvent::ConfigUpdated(status) => {
+                        let _ = handle.emit("lansync://config-updated", status);
+                    }
+                },
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+            }
+        }
+    });
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -333,48 +310,9 @@ pub fn run() {
                 })
                 .await
             })
-            .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e.to_string()))?;
+            .map_err(|e| std::io::Error::other(e.to_string()))?;
 
-            // Forward CoreEvents to Tauri frontend
-            let mut rx = engine.subscribe_events();
-            let handle = app.handle().clone();
-            tauri::async_runtime::spawn(async move {
-                loop {
-                    match rx.recv().await {
-                        Ok(event) => match event {
-                            CoreEvent::PeersUpdated(peers) => {
-                                let _ = handle.emit("lansync://peers-updated", peers);
-                            }
-                            CoreEvent::SyncProgress(job) => {
-                                let _ = handle.emit("lansync://sync-progress", job);
-                            }
-                            CoreEvent::SyncCompleted(job) => {
-                                let _ = handle.emit("lansync://sync-completed", job);
-                            }
-                            CoreEvent::CatalogUpdated {
-                                catalog_rev,
-                                total_files,
-                                total_bytes,
-                            } => {
-                                let _ = handle.emit(
-                                    "lansync://catalog-updated",
-                                    serde_json::json!({
-                                        "catalog_rev": catalog_rev,
-                                        "total_files": total_files,
-                                        "total_bytes": total_bytes,
-                                    }),
-                                );
-                            }
-                            CoreEvent::ConfigUpdated(status) => {
-                                let _ = handle.emit("lansync://config-updated", status);
-                            }
-                        },
-                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
-                        Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
-                    }
-                }
-            });
-
+            spawn_event_bridge(&engine, app.handle().clone());
             app.manage(AppState { engine });
             Ok(())
         })
@@ -386,11 +324,6 @@ pub fn run() {
             set_sharing_enabled,
             update_settings,
             set_peer_auto_sync,
-            list_shared_folders,
-            add_shared_folder,
-            remove_shared_folder,
-            toggle_shared_folder,
-            rename_shared_folder,
             rescan_catalog,
             list_peers,
             trigger_broadcast_now,
@@ -405,7 +338,6 @@ pub fn run() {
             cancel_sync_job,
             list_active_jobs,
             list_sync_history,
-            clear_sync_history,
             open_local_path,
         ])
         .build(tauri::generate_context!())

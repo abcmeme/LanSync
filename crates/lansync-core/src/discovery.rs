@@ -1,3 +1,5 @@
+//! Cross-platform multi-NIC UDP broadcast discovery and signed beacon verification.
+
 use crate::config::current_os_name;
 use crate::crypto::{random_nonce_hex, ShareKeys};
 use crate::protocol::{LocalNetworkInterface, UdpBeacon, PROTOCOL_VERSION};
@@ -123,30 +125,32 @@ pub fn bind_udp_sender_socket() -> std::io::Result<UdpSocket> {
     UdpSocket::from_std(std_sock)
 }
 
-pub fn build_signed_beacon(
-    msg_type: &str,
-    node_id: &str,
-    username: &str,
-    device_name: &str,
-    tcp_port: u16,
-    catalog_rev: u64,
-    share_count: u64,
-    file_count: u64,
-    total_bytes: u64,
-    keys: &ShareKeys,
-) -> UdpBeacon {
+/// Parameters required to construct and sign a LAN UDP presence beacon.
+pub struct BeaconParams<'a> {
+    pub msg_type: &'a str,
+    pub node_id: &'a str,
+    pub username: &'a str,
+    pub device_name: &'a str,
+    pub tcp_port: u16,
+    pub catalog_rev: u64,
+    pub share_count: u64,
+    pub file_count: u64,
+    pub total_bytes: u64,
+}
+
+pub fn build_signed_beacon(params: BeaconParams<'_>, keys: &ShareKeys) -> UdpBeacon {
     let mut beacon = UdpBeacon {
         v: PROTOCOL_VERSION,
-        msg_type: msg_type.to_string(),
-        node_id: node_id.to_string(),
-        username: username.to_string(),
-        device_name: device_name.to_string(),
+        msg_type: params.msg_type.to_string(),
+        node_id: params.node_id.to_string(),
+        username: params.username.to_string(),
+        device_name: params.device_name.to_string(),
         os: current_os_name(),
-        tcp_port,
-        catalog_rev,
-        share_count,
-        file_count,
-        total_bytes,
+        tcp_port: params.tcp_port,
+        catalog_rev: params.catalog_rev,
+        share_count: params.share_count,
+        file_count: params.file_count,
+        total_bytes: params.total_bytes,
         nonce: random_nonce_hex(8),
         ts: Utc::now().timestamp(),
         mac: String::new(),

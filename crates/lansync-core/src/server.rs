@@ -1,3 +1,5 @@
+//! Read-only authenticated & ChaCha20-Poly1305 stream-encrypted P2P HTTP file server.
+
 use crate::catalog::{
     build_share_manifest, list_share_tree, resolve_read_only_path, CatalogError, CatalogSnapshot,
 };
@@ -296,8 +298,10 @@ async fn handle_file(
     let resolved = {
         let share_path = share.path.clone();
         let req_path = q.path.clone();
-        tokio::task::spawn_blocking(move || resolve_read_only_path(Path::new(&share_path), &req_path))
-            .await
+        tokio::task::spawn_blocking(move || {
+            resolve_read_only_path(Path::new(&share_path), &req_path)
+        })
+        .await
     };
 
     let file_path = match resolved {
@@ -340,10 +344,7 @@ async fn handle_file(
                         }
                         Err(_) => {
                             let _ = tx
-                                .send(Err(std::io::Error::new(
-                                    std::io::ErrorKind::Other,
-                                    "encryption failed",
-                                )))
+                                .send(Err(std::io::Error::other("encryption failed")))
                                 .await;
                             return;
                         }

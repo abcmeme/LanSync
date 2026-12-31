@@ -7,19 +7,17 @@ import type {
   PeerInfo,
   RemoteShareInfo,
   RemoteTreeResponse,
-  SharedFolderSummary,
   SyncJobSnapshot,
   SyncSelectionItem,
 } from "./types";
 
+/** Typed wrapper around Tauri 2 IPC commands and real-time backend events. */
 export const api = {
+  // Status & Settings
   getStatus: () => invoke<LocalNodeStatus>("get_status"),
 
   updateIdentity: (username: string, deviceName: string) =>
-    invoke<LocalNodeStatus>("update_identity", {
-      username,
-      deviceName,
-    }),
+    invoke<LocalNodeStatus>("update_identity", { username, deviceName }),
 
   updateShareCode: (shareCode: string) =>
     invoke<LocalNodeStatus>("update_share_code", { shareCode }),
@@ -48,25 +46,9 @@ export const api = {
   setPeerAutoSync: (peerId: string, enabled: boolean) =>
     invoke<LocalNodeStatus>("set_peer_auto_sync", { peerId, enabled }),
 
-  listSharedFolders: () => invoke<SharedFolderSummary[]>("list_shared_folders"),
-
-  addSharedFolder: (path: string, name?: string) =>
-    invoke<SharedFolderSummary[]>("add_shared_folder", {
-      path,
-      name: name ?? null,
-    }),
-
-  removeSharedFolder: (shareId: string) =>
-    invoke<SharedFolderSummary[]>("remove_shared_folder", { shareId }),
-
-  toggleSharedFolder: (shareId: string, enabled: boolean) =>
-    invoke<SharedFolderSummary[]>("toggle_shared_folder", { shareId, enabled }),
-
-  renameSharedFolder: (shareId: string, name: string) =>
-    invoke<SharedFolderSummary[]>("rename_shared_folder", { shareId, name }),
-
   rescanCatalog: () => invoke<void>("rescan_catalog"),
 
+  // Discovery & File Browsing
   listPeers: () => invoke<PeerInfo[]>("list_peers"),
 
   triggerBroadcastNow: () => invoke<void>("trigger_broadcast_now"),
@@ -77,17 +59,14 @@ export const api = {
   importFilesToShared: (sourcePaths: string[], targetRelDir: string) =>
     invoke<number>("import_files_to_shared", { sourcePaths, targetRelDir }),
 
-  syncAllPeers: () => invoke<string[]>("sync_all_peers"),
-
   browsePeerShares: (peerId: string) =>
     invoke<RemoteShareInfo[]>("browse_peer_shares", { peerId }),
 
   browsePeerTree: (peerId: string, shareId: string, relPath: string) =>
-    invoke<RemoteTreeResponse>("browse_peer_tree", {
-      peerId,
-      shareId,
-      relPath,
-    }),
+    invoke<RemoteTreeResponse>("browse_peer_tree", { peerId, shareId, relPath }),
+
+  // Sync Operations
+  syncAllPeers: () => invoke<string[]>("sync_all_peers"),
 
   syncPeer: (peerId: string) => invoke<string>("sync_peer", { peerId }),
 
@@ -103,37 +82,23 @@ export const api = {
 
   listSyncHistory: () => invoke<SyncJobSnapshot[]>("list_sync_history"),
 
-  clearSyncHistory: () => invoke<void>("clear_sync_history"),
-
+  // Native OS Dialogs & Opener
   openLocalPath: (path: string) => invoke<void>("open_local_path", { path }),
 
   pickDirectory: async (title: string): Promise<string | null> => {
-    const selected = await openDialog({
-      directory: true,
-      multiple: false,
-      title,
-    });
-    if (typeof selected === "string") {
-      return selected;
-    }
-    return null;
+    const selected = await openDialog({ directory: true, multiple: false, title });
+    return typeof selected === "string" ? selected : null;
   },
 
   pickFiles: async (title: string): Promise<string[]> => {
-    const selected = await openDialog({
-      directory: false,
-      multiple: true,
-      title,
-    });
+    const selected = await openDialog({ directory: false, multiple: true, title });
     if (Array.isArray(selected)) {
       return selected.filter((s): s is string => typeof s === "string");
     }
-    if (typeof selected === "string") {
-      return [selected];
-    }
-    return [];
+    return typeof selected === "string" ? [selected] : [];
   },
 
+  // Real-time Backend Events
   onPeersUpdated: (cb: (peers: PeerInfo[]) => void): Promise<UnlistenFn> =>
     listen<PeerInfo[]>("lansync://peers-updated", (e) => cb(e.payload)),
 

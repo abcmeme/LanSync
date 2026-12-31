@@ -55,16 +55,6 @@ export interface LocalNodeStatus {
   auto_sync_peers: Record<string, boolean>;
 }
 
-export interface SharedFolderSummary {
-  id: string;
-  name: string;
-  path: string;
-  enabled: boolean;
-  exists: boolean;
-  file_count: number;
-  total_bytes: number;
-}
-
 export interface PeerInfo {
   node_id: string;
   username: string;
@@ -158,4 +148,42 @@ export interface ToastMessage {
   description?: string;
   actionLabel?: string;
   onAction?: () => void;
+}
+
+export type ViewMode = "grid" | "list";
+
+export type SidebarScope =
+  | { kind: "mine" }
+  | { kind: "all" }
+  | { kind: "peer"; peerId: string };
+
+export interface DrillContext {
+  source: "local" | "peer";
+  ownerId: string;
+  ownerName: string;
+  shareId: string;
+  shareName: string;
+  relPath: string;
+}
+
+export interface UnifiedItem {
+  key: string;
+  source: "local" | "peer";
+  ownerId: string;
+  ownerName: string;
+  shareId: string;
+  shareName: string;
+  name: string;
+  relPath: string;
+  isDir: boolean;
+  isShareRoot?: boolean;
+  size: number;
+  mtimeMs: number;
+  synced: boolean;
+  localPath: string | null;
+}
+
+export interface ItemSyncVisual {
+  state: "local" | "synced" | "unsynced" | "syncing";
+  pct: number;
 }

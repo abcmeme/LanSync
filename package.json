@@ -2,6 +2,12 @@
   "name": "lansync",
   "private": true,
   "version": "0.1.4",
+  "license": "MIT",
+  "description": "Serverless cross-platform LAN file sharing and read-only sync desktop app (macOS / Windows / Linux)",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/abcmeme/LanSync.git"
+  },
   "type": "module",
   "scripts": {
     "dev": "vite",

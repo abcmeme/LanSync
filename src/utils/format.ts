@@ -1,4 +1,4 @@
-import type { SyncJobStatus, SyncTrigger } from "../types";
+import type { SyncJobStatus } from "../types";
 
 export function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
@@ -24,31 +24,11 @@ export function formatEta(secs: number | null): string {
   return `约 ${h} 小时 ${m % 60} 分`;
 }
 
-export function formatDurationMs(startMs: number, endMs: number | null): string {
-  if (!endMs) return "-";
-  const diffSec = Math.max(0, Math.round((endMs - startMs) / 1000));
-  if (diffSec < 1) return "< 1 秒";
-  if (diffSec < 60) return `${diffSec} 秒`;
-  const m = Math.floor(diffSec / 60);
-  const s = diffSec % 60;
-  return `${m} 分 ${s} 秒`;
-}
-
 export function formatDateTime(ms: number | null): string {
   if (!ms) return "-";
   const d = new Date(ms);
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
-}
-
-export function formatRelativeTime(ms: number | null): string {
-  if (!ms) return "从未同步";
-  const diff = Math.max(0, Date.now() - ms);
-  if (diff < 15_000) return "刚刚";
-  if (diff < 60_000) return `${Math.floor(diff / 1000)} 秒前`;
-  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)} 分钟前`;
-  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)} 小时前`;
-  return formatDateTime(ms);
 }
 
 export function formatOsLabel(os: string): string {
@@ -64,38 +44,6 @@ export function formatOsLabel(os: string): string {
   }
 }
 
-export function formatTriggerLabel(trigger: SyncTrigger): string {
-  switch (trigger) {
-    case "manual_file":
-      return "单文件下载";
-    case "manual_selection":
-      return "手动点选同步";
-    case "manual_folder":
-      return "目录点击同步";
-    case "manual_peer":
-      return "整机一键同步";
-    case "auto_sync":
-      return "自动同步";
-  }
-}
-
-export function formatStatusLabel(status: SyncJobStatus): string {
-  switch (status) {
-    case "scanning":
-      return "正在扫描清单";
-    case "syncing":
-      return "正在同步";
-    case "completed":
-      return "同步完成";
-    case "completed_with_errors":
-      return "部分完成";
-    case "cancelled":
-      return "已取消";
-    case "failed":
-      return "同步失败";
-  }
-}
-
 export function generateRandomShareCode(): string {
   const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
   const part = (len: number) =>
@@ -103,7 +51,11 @@ export function generateRandomShareCode(): string {
   return `LAN-${part(4)}-${part(4)}`;
 }
 
-export function calcJobProgressPercent(transferred: number, total: number, status: SyncJobStatus): number {
+export function calcJobProgressPercent(
+  transferred: number,
+  total: number,
+  status: SyncJobStatus
+): number {
   if (status === "completed") return 100;
   if (total <= 0) return status === "syncing" ? 100 : 0;
   return Math.min(100, Math.round((transferred / total) * 100));
