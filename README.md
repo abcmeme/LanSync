@@ -11,6 +11,10 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-10b981?style=flat-square)](./LICENSE)
 [![Platforms](https://img.shields.io/badge/Platforms-macOS%20%7C%20Windows%20%7C%20Linux-0ea5e9?style=flat-square)](https://github.com/abcmeme/LanSync/releases)
 
+<br />
+
+<img src="docs/screenshot.png" alt="LanSync 界面预览" width="840" />
+
 </div>
 
 ---
