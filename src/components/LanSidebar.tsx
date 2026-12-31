@@ -12,6 +12,7 @@ interface LanSidebarProps {
   totalAllFilesCount: number;
   onSelectScope: (scope: SidebarScope) => void;
   onRefreshBroadcast: () => void;
+  onPeerContextMenu: (e: React.MouseEvent, peer: PeerInfo) => void;
 }
 
 export const LanSidebar: React.FC<LanSidebarProps> = ({
@@ -21,6 +22,7 @@ export const LanSidebar: React.FC<LanSidebarProps> = ({
   totalAllFilesCount,
   onSelectScope,
   onRefreshBroadcast,
+  onPeerContextMenu,
 }) => {
   return (
     <div className="w-64 shrink-0 border-r border-slate-200/80 bg-slate-50/50 flex flex-col overflow-hidden select-none">
@@ -136,6 +138,7 @@ export const LanSidebar: React.FC<LanSidebarProps> = ({
                 key={peer.node_id}
                 type="button"
                 onClick={() => onSelectScope({ kind: "peer", peerId: peer.node_id })}
+                onContextMenu={(e) => onPeerContextMenu(e, peer)}
                 className={`w-full text-left rounded-xl p-2.5 border transition-all cursor-pointer ${
                   active
                     ? "bg-white border-indigo-300 shadow-2xs ring-2 ring-indigo-500/10"

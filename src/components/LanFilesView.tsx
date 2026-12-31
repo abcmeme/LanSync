@@ -4,12 +4,14 @@ import {
   ChevronRight,
   Download,
   FilePlus2,
+  FolderInput,
   FolderOpen,
   HardDriveDownload,
   LayoutGrid,
   List,
   Loader2,
   RefreshCw,
+  RotateCw,
   Search,
 } from "lucide-react";
 import { api } from "../api";
@@ -31,6 +33,7 @@ import { BottomSyncBar } from "./BottomSyncBar";
 import { OwnerTagBadge } from "./FileBadges";
 import { FileBrowserGrid } from "./FileBrowserGrid";
 import { FileBrowserTable } from "./FileBrowserTable";
+import { FileContextMenu, type ContextMenuItem } from "./FileContextMenu";
 import { LanSidebar } from "./LanSidebar";
 
 interface LanFilesViewProps {
@@ -38,10 +41,23 @@ interface LanFilesViewProps {
   peers: PeerInfo[];
   activeJobs: SyncJobSnapshot[];
   lastCompletedJob: SyncJobSnapshot | null;
-  onSyncPeer: (peerId: string) => Promise<void>;
+  failedFiles: Record<string, string>;
+  failedJob: SyncJobSnapshot | null;
+  onSyncPeer: (peerId: string, force?: boolean) => Promise<void>;
   onSyncAllPeers: () => Promise<void>;
-  onSyncFolder: (peerId: string, shareId: string, relPath: string) => Promise<void>;
-  onSyncSelection: (peerId: string, items: SyncSelectionItem[]) => Promise<void>;
+  onSyncFolder: (
+    peerId: string,
+    shareId: string,
+    relPath: string,
+    force?: boolean
+  ) => Promise<void>;
+  onSyncSelection: (
+    peerId: string,
+    items: SyncSelectionItem[],
+    force?: boolean
+  ) => Promise<void>;
+  onRetryFailedJob: (job: SyncJobSnapshot) => Promise<void>;
+  onDismissFailedJob: () => void;
   onImportFiles: (targetRelDir: string) => Promise<void>;
   onCancelJob: (jobId: string) => Promise<void>;
   onRefreshBroadcast: () => Promise<void>;
@@ -54,10 +70,14 @@ export const LanFilesView: React.FC<LanFilesViewProps> = ({
   peers,
   activeJobs,
   lastCompletedJob,
+  failedFiles,
+  failedJob,
   onSyncPeer,
   onSyncAllPeers,
   onSyncFolder,
   onSyncSelection,
+  onRetryFailedJob,
+  onDismissFailedJob,
   onImportFiles,
   onCancelJob,
   onRefreshBroadcast,
@@ -75,6 +95,12 @@ export const LanFilesView: React.FC<LanFilesViewProps> = ({
   const [partialWarning, setPartialWarning] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set());
+  const [contextMenu, setContextMenu] = useState<{
+    x: number;
+    y: number;
+    header?: string;
+    items: ContextMenuItem[];
+  } | null>(null);
 
   const selectedPeer = useMemo(
     () => (scope.kind === "peer" ? peers.find((p) => p.node_id === scope.peerId) ?? null : null),
@@ -310,15 +336,31 @@ export const LanFilesView: React.FC<LanFilesViewProps> = ({
         }
         const finishedInJob = job.recent_files.some(
           (r) =>
-            r.share_name === item.shareName &&
+            (r.share_id ? r.share_id === item.shareId : r.share_name === item.shareName) &&
             r.rel_path === item.relPath &&
             (r.status === "completed" || r.status === "skipped")
         );
         if (finishedInJob) return { state: "synced", pct: 100 };
       }
+
+      // Check per-file or descendant-folder failure record
+      const directErr = failedFiles[item.key];
+      if (directErr) {
+        return { state: "failed", pct: 0, error: directErr };
+      }
+      if (item.isDir) {
+        const folderPrefix = item.isShareRoot
+          ? `peer:${item.ownerId}:${item.shareId}:`
+          : `${item.key}/`;
+        const childErrKey = Object.keys(failedFiles).find((k) => k.startsWith(folderPrefix));
+        if (childErrKey) {
+          return { state: "failed", pct: 0, error: failedFiles[childErrKey] };
+        }
+      }
+
       return { state: item.synced ? "synced" : "unsynced", pct: item.synced ? 100 : 0 };
     },
-    [activeJobs]
+    [activeJobs, failedFiles]
   );
 
   const handleToggleSort = (field: SortField) => {
@@ -379,14 +421,16 @@ export const LanFilesView: React.FC<LanFilesViewProps> = ({
     }
   };
 
-  const handleSyncItem = (item: UnifiedItem) => {
+  const handleSyncItem = (item: UnifiedItem, force = false) => {
     if (item.source !== "peer") return;
     if (item.isDir) {
-      onSyncFolder(item.ownerId, item.shareId, item.relPath);
+      onSyncFolder(item.ownerId, item.shareId, item.relPath, force);
     } else {
-      onSyncSelection(item.ownerId, [
-        { share_id: item.shareId, rel_path: item.relPath, is_dir: false },
-      ]);
+      onSyncSelection(
+        item.ownerId,
+        [{ share_id: item.shareId, rel_path: item.relPath, is_dir: false }],
+        force
+      );
     }
   };
 
@@ -400,7 +444,7 @@ export const LanFilesView: React.FC<LanFilesViewProps> = ({
       byPeer.set(item.ownerId, list);
     }
     for (const [peerId, sel] of byPeer.entries()) {
-      await onSyncSelection(peerId, sel);
+      await onSyncSelection(peerId, sel, false);
     }
     setSelectedKeys(new Set());
   };
@@ -422,11 +466,126 @@ export const LanFilesView: React.FC<LanFilesViewProps> = ({
       return;
     }
     const vis = getItemVisual(item);
-    if (vis.state === "synced" && item.localPath) {
+    if (vis.state === "failed") {
+      // Clicking a failed file immediately retries syncing it!
+      handleSyncItem(item, true);
+    } else if (vis.state === "synced" && item.localPath) {
       onOpenLocalPath(item.localPath);
     } else {
-      handleSyncItem(item);
+      handleSyncItem(item, false);
     }
+  };
+
+  const handleItemContextMenu = (e: React.MouseEvent, item: UnifiedItem) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const vis = getItemVisual(item);
+    const menuItems: ContextMenuItem[] = [];
+
+    if (item.isDir) {
+      menuItems.push({
+        id: "open-dir",
+        label: "进入文件夹",
+        icon: <FolderInput className="w-3.5 h-3.5" />,
+        onClick: () =>
+          setDrill({
+            source: item.source,
+            ownerId: item.ownerId,
+            ownerName: item.ownerName,
+            shareId: item.shareId,
+            shareName: item.shareName,
+            relPath: item.relPath,
+          }),
+      });
+    }
+
+    if (item.source === "local") {
+      if (item.localPath) {
+        menuItems.push({
+          id: "open-local",
+          label: item.isDir ? "在文件管理器中打开" : "打开本地文件",
+          icon: <FolderOpen className="w-3.5 h-3.5" />,
+          onClick: () => item.localPath && onOpenLocalPath(item.localPath),
+        });
+      }
+    } else {
+      if (vis.state === "failed") {
+        menuItems.push({
+          id: "retry",
+          label: item.isDir ? "重试同步此目录" : "重新同步（重试）",
+          icon: <RotateCw className="w-3.5 h-3.5" />,
+          tone: "danger",
+          onClick: () => handleSyncItem(item, true),
+        });
+      } else if (vis.state === "synced") {
+        if (item.localPath) {
+          menuItems.push({
+            id: "open-synced",
+            label: item.isDir ? "打开本地已同步目录" : "打开本地文件",
+            icon: <FolderOpen className="w-3.5 h-3.5" />,
+            tone: "primary",
+            onClick: () => item.localPath && onOpenLocalPath(item.localPath),
+          });
+        }
+        menuItems.push({
+          id: "force-resync",
+          label: item.isDir ? "强制重新同步此目录" : "重新同步（覆盖本地）",
+          icon: <RotateCw className="w-3.5 h-3.5" />,
+          dividerBefore: Boolean(item.localPath),
+          onClick: () => handleSyncItem(item, true),
+        });
+      } else {
+        menuItems.push({
+          id: "sync-now",
+          label: item.isDir ? "同步整个目录" : "同步到本地",
+          icon: <Download className="w-3.5 h-3.5" />,
+          tone: "primary",
+          onClick: () => handleSyncItem(item, false),
+        });
+        if (item.isDir) {
+          menuItems.push({
+            id: "force-sync-dir",
+            label: "强制重新同步（覆盖本地）",
+            icon: <RotateCw className="w-3.5 h-3.5" />,
+            onClick: () => handleSyncItem(item, true),
+          });
+        }
+      }
+    }
+
+    if (menuItems.length > 0) {
+      setContextMenu({
+        x: e.clientX,
+        y: e.clientY,
+        header: item.name,
+        items: menuItems,
+      });
+    }
+  };
+
+  const handlePeerContextMenu = (e: React.MouseEvent, peer: PeerInfo) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setContextMenu({
+      x: e.clientX,
+      y: e.clientY,
+      header: `${peer.device_name} (@${peer.username})`,
+      items: [
+        {
+          id: "sync-peer",
+          label: "增量同步此电脑",
+          icon: <HardDriveDownload className="w-3.5 h-3.5" />,
+          tone: "primary",
+          onClick: () => onSyncPeer(peer.node_id, false),
+        },
+        {
+          id: "force-sync-peer",
+          label: "强制重新同步全部文件",
+          icon: <RotateCw className="w-3.5 h-3.5" />,
+          onClick: () => onSyncPeer(peer.node_id, true),
+        },
+      ],
+    });
   };
 
   const handleGoUp = () => {
@@ -455,8 +614,11 @@ export const LanFilesView: React.FC<LanFilesViewProps> = ({
       : status.shared_folder_path;
   }, [status?.shared_folder_path, drill]);
 
+  const hasAnyFailed = Object.keys(failedFiles).length > 0;
+
   const showBottomBar =
     Boolean(primaryActiveJob) ||
+    Boolean(failedJob) ||
     Boolean(status?.auto_sync_enabled) ||
     peers.some((p) => p.auto_sync_enabled);
 
@@ -477,6 +639,7 @@ export const LanFilesView: React.FC<LanFilesViewProps> = ({
           totalAllFilesCount={totalAllFilesCount}
           onSelectScope={handleSelectScope}
           onRefreshBroadcast={onRefreshBroadcast}
+          onPeerContextMenu={handlePeerContextMenu}
         />
 
         {/* Right File Browser Canvas */}
@@ -691,6 +854,12 @@ export const LanFilesView: React.FC<LanFilesViewProps> = ({
                 <span className="w-5 h-1.5 rounded-full bg-indigo-500 inline-block" />
                 同步中
               </span>
+              {hasAnyFailed && (
+                <span className="inline-flex items-center gap-1.5 text-rose-600">
+                  <span className="w-2 h-2 rounded-full bg-rose-500" />
+                  失败（点选/右键重试）
+                </span>
+              )}
             </div>
           </div>
 
@@ -754,6 +923,7 @@ export const LanFilesView: React.FC<LanFilesViewProps> = ({
                 onToggleSelect={toggleSelect}
                 onOpenItem={handleOpenItem}
                 onSyncItem={handleSyncItem}
+                onItemContextMenu={handleItemContextMenu}
               />
             ) : (
               <FileBrowserTable
@@ -773,6 +943,7 @@ export const LanFilesView: React.FC<LanFilesViewProps> = ({
                 onOpenItem={handleOpenItem}
                 onSyncItem={handleSyncItem}
                 onOpenLocalPath={onOpenLocalPath}
+                onItemContextMenu={handleItemContextMenu}
               />
             )}
           </div>
@@ -784,13 +955,26 @@ export const LanFilesView: React.FC<LanFilesViewProps> = ({
           activeJob={primaryActiveJob}
           activeJobCount={activeJobs.length}
           lastCompletedJob={lastCompletedJob}
+          failedJob={failedJob}
           autoSyncEnabled={
             Boolean(status?.auto_sync_enabled) || peers.some((p) => p.auto_sync_enabled)
           }
           intervalSecs={status?.auto_sync_interval_secs ?? 15}
           downloadDir={status?.download_dir ?? ""}
           onCancelJob={onCancelJob}
+          onRetryFailedJob={onRetryFailedJob}
+          onDismissFailedJob={onDismissFailedJob}
           onOpenPath={onOpenLocalPath}
+        />
+      )}
+
+      {contextMenu && (
+        <FileContextMenu
+          x={contextMenu.x}
+          y={contextMenu.y}
+          header={contextMenu.header}
+          items={contextMenu.items}
+          onClose={() => setContextMenu(null)}
         />
       )}
     </div>

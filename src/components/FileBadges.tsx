@@ -120,6 +120,17 @@ export const SyncStatusIndicator: React.FC<{
       </div>
     );
   }
+  if (visual.state === "failed") {
+    return (
+      <span
+        className="inline-flex items-center gap-1.5 text-[11px] text-rose-600 font-medium"
+        title={visual.error ? `同步失败：${visual.error}（点击或右键重试）` : "同步失败（点击或右键重试）"}
+      >
+        <span className="w-2.5 h-2.5 rounded-full bg-rose-500 shadow-xs shadow-rose-500/40 shrink-0" />
+        {!compact && <span>同步失败</span>}
+      </span>
+    );
+  }
   if (visual.state === "synced") {
     return (
       <span

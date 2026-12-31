@@ -266,6 +266,27 @@ async fn test_readonly_browse_manual_sync_progress_and_incremental_skip() {
     assert_eq!(snap2.completed_files, 0);
     assert_eq!(snap2.skipped_files, 2);
 
+    // Forced re-sync must re-download all files instead of skipping them
+    let job_id_force = node_b
+        .sync_peer_with_options(&peer_a.node_id, true)
+        .await
+        .unwrap();
+    let mut completed_force = None;
+    let deadline_force = tokio::time::Instant::now() + Duration::from_secs(10);
+    while tokio::time::Instant::now() < deadline_force {
+        if let Ok(Ok(CoreEvent::SyncCompleted(s))) =
+            tokio::time::timeout(Duration::from_millis(500), rx.recv()).await
+        {
+            if s.job_id == job_id_force {
+                completed_force = Some(s);
+                break;
+            }
+        }
+    }
+    let snap_force = completed_force.expect("forced re-sync should complete");
+    assert_eq!(snap_force.completed_files, 2);
+    assert_eq!(snap_force.skipped_files, 0);
+
     // Verify single-file selection download also works
     std::fs::write(shared_root.join("single.txt"), b"one file only").unwrap();
     node_a.rescan_catalog().await;

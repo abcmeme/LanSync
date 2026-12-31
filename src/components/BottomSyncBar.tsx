@@ -1,5 +1,5 @@
 import React from "react";
-import { CheckCircle2, FolderOpen, Loader2, X } from "lucide-react";
+import { AlertCircle, CheckCircle2, FolderOpen, Loader2, RotateCw, X } from "lucide-react";
 import type { SyncJobSnapshot } from "../types";
 import { calcJobProgressPercent, formatBytes, formatEta, formatSpeed } from "../utils/format";
 
@@ -7,10 +7,13 @@ interface BottomSyncBarProps {
   activeJob: SyncJobSnapshot | null;
   activeJobCount: number;
   lastCompletedJob: SyncJobSnapshot | null;
+  failedJob: SyncJobSnapshot | null;
   autoSyncEnabled: boolean;
   intervalSecs: number;
   downloadDir: string;
   onCancelJob: (jobId: string) => Promise<void>;
+  onRetryFailedJob: (job: SyncJobSnapshot) => Promise<void>;
+  onDismissFailedJob: () => void;
   onOpenPath: (path: string) => Promise<void>;
 }
 
@@ -18,10 +21,13 @@ export const BottomSyncBar: React.FC<BottomSyncBarProps> = ({
   activeJob,
   activeJobCount,
   lastCompletedJob,
+  failedJob,
   autoSyncEnabled,
   intervalSecs,
   downloadDir,
   onCancelJob,
+  onRetryFailedJob,
+  onDismissFailedJob,
   onOpenPath,
 }) => {
   if (activeJob) {
@@ -73,6 +79,47 @@ export const BottomSyncBar: React.FC<BottomSyncBarProps> = ({
             className="h-full bg-gradient-to-r from-indigo-600 to-sky-500 rounded-full transition-all duration-150"
             style={{ width: `${Math.max(3, pct)}%` }}
           />
+        </div>
+      </div>
+    );
+  }
+
+  if (failedJob) {
+    const failedCount = failedJob.failed_files;
+    const summary =
+      failedJob.status === "completed_with_errors"
+        ? `部分文件同步失败 [${failedJob.peer_device_name}]：成功 ${failedJob.completed_files} 个，失败 ${failedCount} 个`
+        : `同步失败 [${failedJob.peer_device_name}]${
+            failedJob.error_message ? `：${failedJob.error_message}` : ""
+          }`;
+
+    return (
+      <div className="shrink-0 bg-rose-50/90 border-t border-rose-200 px-5 py-2.5">
+        <div className="flex items-center justify-between gap-4 text-[12px]">
+          <div className="flex items-center gap-2 min-w-0">
+            <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+            <span className="font-medium text-rose-800 truncate" title={summary}>
+              {summary}
+            </span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => onRetryFailedJob(failedJob)}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11.5px] font-medium bg-rose-600 text-white hover:bg-rose-700 transition-colors cursor-pointer"
+            >
+              <RotateCw className="w-3 h-3" />
+              {failedCount > 0 ? "重试失败项" : "重新同步"}
+            </button>
+            <button
+              type="button"
+              onClick={onDismissFailedJob}
+              title="关闭提示"
+              className="p-1 rounded text-rose-400 hover:text-rose-700 hover:bg-rose-100 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
       </div>
     );

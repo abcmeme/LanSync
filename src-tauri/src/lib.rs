@@ -180,10 +180,14 @@ async fn browse_peer_tree(
 }
 
 #[tauri::command]
-async fn sync_peer(state: State<'_, AppState>, peer_id: String) -> Result<String, String> {
+async fn sync_peer(
+    state: State<'_, AppState>,
+    peer_id: String,
+    force: Option<bool>,
+) -> Result<String, String> {
     state
         .engine
-        .sync_peer(&peer_id)
+        .sync_peer_with_options(&peer_id, force.unwrap_or(false))
         .await
         .map_err(|e| e.to_string())
 }
@@ -194,10 +198,11 @@ async fn sync_peer_folder(
     peer_id: String,
     share_id: String,
     rel_path: String,
+    force: Option<bool>,
 ) -> Result<String, String> {
     state
         .engine
-        .sync_peer_folder(&peer_id, share_id, rel_path)
+        .sync_peer_folder_with_options(&peer_id, share_id, rel_path, force.unwrap_or(false))
         .await
         .map_err(|e| e.to_string())
 }
@@ -207,10 +212,11 @@ async fn sync_peer_selection(
     state: State<'_, AppState>,
     peer_id: String,
     items: Vec<SyncSelectionItem>,
+    force: Option<bool>,
 ) -> Result<String, String> {
     state
         .engine
-        .sync_peer_selection(&peer_id, items)
+        .sync_peer_selection_with_options(&peer_id, items, force.unwrap_or(false))
         .await
         .map_err(|e| e.to_string())
 }

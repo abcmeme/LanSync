@@ -244,6 +244,8 @@ impl SyncManager {
 
     /// Spawn a background sync job for a peer. Returns `Ok(Some(job_id))` if started,
     /// or `Ok(None)` if skipped (for example, auto-sync when peer already has an active job).
+    /// When `force` is true, existing up-to-date local files are re-downloaded instead of skipped.
+    #[allow(clippy::too_many_arguments)]
     pub async fn start_sync_job(
         self: &Arc<Self>,
         peer: PeerInfo,
@@ -251,6 +253,7 @@ impl SyncManager {
         keys: ShareKeys,
         trigger: SyncTrigger,
         scope: SyncScope,
+        force: bool,
         on_peer_state_change: Arc<dyn Fn() + Send + Sync>,
     ) -> Result<Option<String>, String> {
         // Prevent duplicate full/auto sync for the same peer
@@ -327,6 +330,7 @@ impl SyncManager {
                     keys,
                     trigger,
                     scope,
+                    force,
                     target_dir,
                     cancel,
                     on_peer_state_change,
@@ -346,6 +350,7 @@ impl SyncManager {
         keys: ShareKeys,
         trigger: SyncTrigger,
         scope: SyncScope,
+        force: bool,
         target_dir: PathBuf,
         cancel: CancellationToken,
         on_peer_state_change: Arc<dyn Fn() + Send + Sync>,
@@ -464,10 +469,11 @@ impl SyncManager {
                 };
                 let local_path = target_dir.join(rel_buf);
 
-                if is_local_file_up_to_date(&local_path, &peer.node_id, &item, &idx) {
+                if !force && is_local_file_up_to_date(&local_path, &peer.node_id, &item, &idx) {
                     snapshot.skipped_files += 1;
                     if skipped_records.len() < MAX_RECENT_FILES_PER_JOB {
                         skipped_records.push(SyncFileRecord {
+                            share_id: item.share_id.clone(),
                             share_name: item.share_name.clone(),
                             rel_path: item.rel_path.clone(),
                             size: item.size,
@@ -539,13 +545,19 @@ impl SyncManager {
                 break;
             }
 
-            let final_path = resolve_destination_path(&base_local_path, config.conflict_strategy);
+            let effective_strategy = if force {
+                ConflictStrategy::Overwrite
+            } else {
+                config.conflict_strategy
+            };
+            let final_path = resolve_destination_path(&base_local_path, effective_strategy);
             if let Some(parent) = final_path.parent() {
                 if let Err(e) = tokio::fs::create_dir_all(parent).await {
                     snapshot.failed_files += 1;
                     push_recent_file(
                         &mut snapshot.recent_files,
                         SyncFileRecord {
+                            share_id: item.share_id,
                             share_name: item.share_name,
                             rel_path: item.rel_path,
                             size: item.size,
@@ -578,6 +590,7 @@ impl SyncManager {
                     push_recent_file(
                         &mut snapshot.recent_files,
                         SyncFileRecord {
+                            share_id: item.share_id,
                             share_name: item.share_name,
                             rel_path: item.rel_path,
                             size: item.size,
@@ -647,6 +660,7 @@ impl SyncManager {
                         push_recent_file(
                             &mut snapshot.recent_files,
                             SyncFileRecord {
+                                share_id: item.share_id,
                                 share_name: item.share_name,
                                 rel_path: item.rel_path,
                                 size: item.size,
@@ -675,6 +689,7 @@ impl SyncManager {
                         push_recent_file(
                             &mut snapshot.recent_files,
                             SyncFileRecord {
+                                share_id: item.share_id,
                                 share_name: item.share_name,
                                 rel_path: item.rel_path,
                                 size: bytes_written,
@@ -700,6 +715,7 @@ impl SyncManager {
                     push_recent_file(
                         &mut snapshot.recent_files,
                         SyncFileRecord {
+                            share_id: item.share_id,
                             share_name: item.share_name,
                             rel_path: item.rel_path,
                             size: item.size,

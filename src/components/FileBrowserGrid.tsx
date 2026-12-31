@@ -1,5 +1,5 @@
 import React from "react";
-import { CheckSquare, Download, Square } from "lucide-react";
+import { CheckSquare, Download, RotateCw, Square } from "lucide-react";
 import type { ItemSyncVisual, UnifiedItem } from "../types";
 import { formatBytes } from "../utils/format";
 import { FileItemIcon, OwnerTagBadge, SyncStatusIndicator } from "./FileBadges";
@@ -11,7 +11,8 @@ interface FileBrowserGridProps {
   getItemVisual: (item: UnifiedItem) => ItemSyncVisual;
   onToggleSelect: (key: string) => void;
   onOpenItem: (item: UnifiedItem) => void;
-  onSyncItem: (item: UnifiedItem) => void;
+  onSyncItem: (item: UnifiedItem, force?: boolean) => void;
+  onItemContextMenu: (e: React.MouseEvent, item: UnifiedItem) => void;
 }
 
 export const FileBrowserGrid: React.FC<FileBrowserGridProps> = ({
@@ -22,19 +23,24 @@ export const FileBrowserGrid: React.FC<FileBrowserGridProps> = ({
   onToggleSelect,
   onOpenItem,
   onSyncItem,
+  onItemContextMenu,
 }) => {
   return (
     <div className="p-5 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3.5">
       {items.map((item) => {
         const checked = selectedKeys.has(item.key);
         const vis = getItemVisual(item);
+        const isFailed = vis.state === "failed";
         return (
           <div
             key={item.key}
             onClick={() => onOpenItem(item)}
+            onContextMenu={(e) => onItemContextMenu(e, item)}
             className={`group relative rounded-2xl border p-3.5 flex flex-col items-center text-center transition-all cursor-pointer ${
               checked
                 ? "bg-indigo-50/50 border-indigo-400 shadow-xs"
+                : isFailed
+                ? "bg-rose-50/30 border-rose-200 hover:border-rose-400 hover:bg-rose-50/60 hover:shadow-xs"
                 : "bg-white border-slate-200/80 hover:border-indigo-300 hover:bg-slate-50/60 hover:shadow-xs"
             }`}
           >
@@ -63,12 +69,28 @@ export const FileBrowserGrid: React.FC<FileBrowserGridProps> = ({
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation();
-                    onSyncItem(item);
+                    onSyncItem(item, isFailed || vis.state === "synced");
                   }}
-                  title={item.isDir ? "同步整个目录" : "点击同步此文件"}
-                  className="absolute top-2.5 right-2.5 opacity-0 group-hover:opacity-100 p-1.5 rounded-lg bg-white border border-slate-200 text-indigo-600 hover:bg-indigo-600 hover:text-white shadow-2xs transition-all cursor-pointer"
+                  title={
+                    isFailed
+                      ? "同步失败 · 点击重试"
+                      : vis.state === "synced"
+                      ? "重新同步（强制覆盖）"
+                      : item.isDir
+                      ? "同步整个目录"
+                      : "点击同步此文件"
+                  }
+                  className={`absolute top-2.5 right-2.5 p-1.5 rounded-lg border shadow-2xs transition-all cursor-pointer ${
+                    isFailed
+                      ? "opacity-100 bg-rose-50 border-rose-200 text-rose-600 hover:bg-rose-600 hover:text-white"
+                      : "opacity-0 group-hover:opacity-100 bg-white border-slate-200 text-indigo-600 hover:bg-indigo-600 hover:text-white"
+                  }`}
                 >
-                  <Download className="w-3.5 h-3.5" />
+                  {isFailed || vis.state === "synced" ? (
+                    <RotateCw className="w-3.5 h-3.5" />
+                  ) : (
+                    <Download className="w-3.5 h-3.5" />
+                  )}
                 </button>
               </>
             )}

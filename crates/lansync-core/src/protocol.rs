@@ -194,6 +194,8 @@ pub enum SyncFileStatus {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SyncFileRecord {
+    #[serde(default)]
+    pub share_id: String,
     pub share_name: String,
     pub rel_path: String,
     pub size: u64,

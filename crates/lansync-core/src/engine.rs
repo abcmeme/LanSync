@@ -787,6 +787,14 @@ impl LanSyncEngine {
     }
 
     pub async fn sync_peer(self: &Arc<Self>, peer_id: &str) -> Result<String, EngineError> {
+        self.sync_peer_with_options(peer_id, false).await
+    }
+
+    pub async fn sync_peer_with_options(
+        self: &Arc<Self>,
+        peer_id: &str,
+        force: bool,
+    ) -> Result<String, EngineError> {
         let (peer, cfg, keys) = self.resolve_peer_and_keys(peer_id).await?;
         self.sync_manager
             .start_sync_job(
@@ -795,6 +803,7 @@ impl LanSyncEngine {
                 keys,
                 SyncTrigger::ManualPeer,
                 SyncScope::FullPeer,
+                force,
                 self.peer_state_callback(),
             )
             .await
@@ -808,6 +817,17 @@ impl LanSyncEngine {
         share_id: String,
         rel_path: String,
     ) -> Result<String, EngineError> {
+        self.sync_peer_folder_with_options(peer_id, share_id, rel_path, false)
+            .await
+    }
+
+    pub async fn sync_peer_folder_with_options(
+        self: &Arc<Self>,
+        peer_id: &str,
+        share_id: String,
+        rel_path: String,
+        force: bool,
+    ) -> Result<String, EngineError> {
         let (peer, cfg, keys) = self.resolve_peer_and_keys(peer_id).await?;
         self.sync_manager
             .start_sync_job(
@@ -816,6 +836,7 @@ impl LanSyncEngine {
                 keys,
                 SyncTrigger::ManualFolder,
                 SyncScope::Folder { share_id, rel_path },
+                force,
                 self.peer_state_callback(),
             )
             .await
@@ -827,6 +848,16 @@ impl LanSyncEngine {
         self: &Arc<Self>,
         peer_id: &str,
         items: Vec<SyncSelectionItem>,
+    ) -> Result<String, EngineError> {
+        self.sync_peer_selection_with_options(peer_id, items, false)
+            .await
+    }
+
+    pub async fn sync_peer_selection_with_options(
+        self: &Arc<Self>,
+        peer_id: &str,
+        items: Vec<SyncSelectionItem>,
+        force: bool,
     ) -> Result<String, EngineError> {
         if items.is_empty() {
             return Err(EngineError::Message("请至少选择一个文件或文件夹".into()));
@@ -844,6 +875,7 @@ impl LanSyncEngine {
                 keys,
                 trigger,
                 SyncScope::Selection(items),
+                force,
                 self.peer_state_callback(),
             )
             .await
@@ -1185,6 +1217,7 @@ impl LanSyncEngine {
                     keys.clone(),
                     SyncTrigger::AutoSync,
                     SyncScope::FullPeer,
+                    false,
                     self.peer_state_callback(),
                 )
                 .await;

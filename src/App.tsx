@@ -9,9 +9,14 @@ import type {
   LocalNodeStatus,
   PeerInfo,
   SyncJobSnapshot,
+  SyncSelectionItem,
   ToastMessage,
 } from "./types";
 import { formatBytes } from "./utils/format";
+
+function makeFailedFileKey(peerId: string, shareId: string, relPath: string) {
+  return `peer:${peerId}:${shareId}:${relPath}`;
+}
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<NavTab>("lan");
@@ -19,6 +24,8 @@ export default function App() {
   const [peers, setPeers] = useState<PeerInfo[]>([]);
   const [activeJobs, setActiveJobs] = useState<SyncJobSnapshot[]>([]);
   const [lastCompletedJob, setLastCompletedJob] = useState<SyncJobSnapshot | null>(null);
+  const [failedJob, setFailedJob] = useState<SyncJobSnapshot | null>(null);
+  const [failedFiles, setFailedFiles] = useState<Record<string, string>>({});
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const toastTimers = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
 
@@ -39,6 +46,64 @@ export default function App() {
       toastTimers.current.set(id, timer);
     },
     [dismissToast]
+  );
+
+  const applyJobFileStatuses = useCallback((job: SyncJobSnapshot) => {
+    setFailedFiles((prev) => {
+      let changed = false;
+      const next = { ...prev };
+
+      // Clear active file's prior failure as soon as it starts retrying
+      if (job.current_share_id && job.current_rel_path) {
+        const curKey = makeFailedFileKey(job.peer_id, job.current_share_id, job.current_rel_path);
+        if (curKey in next) {
+          delete next[curKey];
+          changed = true;
+        }
+      }
+
+      for (const rec of job.recent_files) {
+        if (!rec.share_id) continue;
+        const key = makeFailedFileKey(job.peer_id, rec.share_id, rec.rel_path);
+        if (rec.status === "failed") {
+          const msg = rec.error || "传输失败";
+          if (next[key] !== msg) {
+            next[key] = msg;
+            changed = true;
+          }
+        } else if (rec.status === "completed" || rec.status === "skipped") {
+          if (key in next) {
+            delete next[key];
+            changed = true;
+          }
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, []);
+
+  const handleRetryFailedJob = useCallback(
+    async (job: SyncJobSnapshot) => {
+      setFailedJob((prev) => (prev?.job_id === job.job_id ? null : prev));
+      const failedItems: SyncSelectionItem[] = job.recent_files
+        .filter((r) => r.status === "failed" && r.share_id)
+        .map((r) => ({
+          share_id: r.share_id,
+          rel_path: r.rel_path,
+          is_dir: false,
+        }));
+
+      try {
+        if (failedItems.length > 0) {
+          await api.syncPeerSelection(job.peer_id, failedItems, true);
+        } else {
+          await api.syncPeer(job.peer_id, false);
+        }
+      } catch (err) {
+        pushToast({ kind: "error", title: "重试同步失败", description: String(err) });
+      }
+    },
+    [pushToast]
   );
 
   const loadInitialData = useCallback(async () => {
@@ -74,6 +139,8 @@ export default function App() {
       });
       const u2 = await api.onSyncProgress((job) => {
         if (cancelled) return;
+        applyJobFileStatuses(job);
+        setFailedJob((prev) => (prev?.peer_id === job.peer_id ? null : prev));
         setActiveJobs((prev) => {
           const idx = prev.findIndex((j) => j.job_id === job.job_id);
           if (idx === -1) return [job, ...prev];
@@ -84,10 +151,12 @@ export default function App() {
       });
       const u3 = await api.onSyncCompleted((job) => {
         if (cancelled) return;
+        applyJobFileStatuses(job);
         setActiveJobs((prev) => prev.filter((j) => j.job_id !== job.job_id));
         setLastCompletedJob(job);
 
         if (job.status === "completed") {
+          setFailedJob((prev) => (prev?.peer_id === job.peer_id ? null : prev));
           const desc =
             job.completed_files === 0 && job.skipped_files > 0
               ? `来自 ${job.peer_device_name} 的文件均已是最新。`
@@ -107,17 +176,33 @@ export default function App() {
             5500
           );
         } else if (job.status === "completed_with_errors") {
-          pushToast({
-            kind: "warning",
-            title: "同步部分完成",
-            description: `成功 ${job.completed_files} 个，失败 ${job.failed_files} 个。`,
-          });
+          setFailedJob(job);
+          pushToast(
+            {
+              kind: "warning",
+              title: "部分文件同步失败",
+              description: `来自 ${job.peer_device_name}：成功 ${job.completed_files} 个，失败 ${job.failed_files} 个。`,
+              actionLabel: "重试失败项",
+              onAction: () => {
+                handleRetryFailedJob(job);
+              },
+            },
+            8000
+          );
         } else if (job.status === "failed") {
-          pushToast({
-            kind: "error",
-            title: "同步失败",
-            description: job.error_message ?? `与 ${job.peer_device_name} 的同步失败`,
-          });
+          setFailedJob(job);
+          pushToast(
+            {
+              kind: "error",
+              title: "同步失败",
+              description: job.error_message ?? `与 ${job.peer_device_name} 的同步失败`,
+              actionLabel: "重新同步",
+              onAction: () => {
+                handleRetryFailedJob(job);
+              },
+            },
+            8000
+          );
         }
       });
       const u4 = await api.onCatalogUpdated(async () => {
@@ -140,7 +225,7 @@ export default function App() {
       cancelled = true;
       unlisteners.forEach((fn) => fn());
     };
-  }, [loadInitialData, pushToast]);
+  }, [loadInitialData, pushToast, applyJobFileStatuses, handleRetryFailedJob]);
 
   const handleUpdateIdentity = async (username: string, deviceName: string) => {
     try {
@@ -160,6 +245,8 @@ export default function App() {
     try {
       const next = await api.updateShareCode(code);
       setStatus(next);
+      setFailedFiles({});
+      setFailedJob(null);
       pushToast({
         kind: "success",
         title: code ? "共享码已生效" : "已清空共享码",
@@ -290,28 +377,32 @@ export default function App() {
             peers={peers}
             activeJobs={activeJobs}
             lastCompletedJob={lastCompletedJob}
-            onSyncPeer={async (peerId) => {
+            failedFiles={failedFiles}
+            failedJob={failedJob}
+            onSyncPeer={async (peerId, force = false) => {
               try {
-                await api.syncPeer(peerId);
+                await api.syncPeer(peerId, force);
               } catch (err) {
                 pushToast({ kind: "error", title: "无法启动同步", description: String(err) });
               }
             }}
             onSyncAllPeers={handleSyncAllPeers}
-            onSyncFolder={async (peerId, shareId, relPath) => {
+            onSyncFolder={async (peerId, shareId, relPath, force = false) => {
               try {
-                await api.syncPeerFolder(peerId, shareId, relPath);
+                await api.syncPeerFolder(peerId, shareId, relPath, force);
               } catch (err) {
                 pushToast({ kind: "error", title: "无法启动目录同步", description: String(err) });
               }
             }}
-            onSyncSelection={async (peerId, items) => {
+            onSyncSelection={async (peerId, items, force = false) => {
               try {
-                await api.syncPeerSelection(peerId, items);
+                await api.syncPeerSelection(peerId, items, force);
               } catch (err) {
                 pushToast({ kind: "error", title: "无法启动同步", description: String(err) });
               }
             }}
+            onRetryFailedJob={handleRetryFailedJob}
+            onDismissFailedJob={() => setFailedJob(null)}
             onImportFiles={handleImportFiles}
             onCancelJob={async (jobId) => {
               await api.cancelSyncJob(jobId);

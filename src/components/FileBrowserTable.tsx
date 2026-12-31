@@ -1,5 +1,14 @@
 import React from "react";
-import { ArrowDown, ArrowUp, ArrowUpDown, CheckSquare, Download, FolderOpen, Square } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
+  CheckSquare,
+  Download,
+  FolderOpen,
+  RotateCw,
+  Square,
+} from "lucide-react";
 import type { ItemSyncVisual, SortDirection, SortField, UnifiedItem } from "../types";
 import { formatBytes, formatDateTime } from "../utils/format";
 import { FileItemIcon, OwnerTagBadge, SyncStatusIndicator } from "./FileBadges";
@@ -17,8 +26,9 @@ interface FileBrowserTableProps {
   onToggleSelect: (key: string) => void;
   onToggleSelectAll: () => void;
   onOpenItem: (item: UnifiedItem) => void;
-  onSyncItem: (item: UnifiedItem) => void;
+  onSyncItem: (item: UnifiedItem, force?: boolean) => void;
   onOpenLocalPath: (path: string) => void;
+  onItemContextMenu: (e: React.MouseEvent, item: UnifiedItem) => void;
 }
 
 function SortIcon({
@@ -53,6 +63,7 @@ export const FileBrowserTable: React.FC<FileBrowserTableProps> = ({
   onOpenItem,
   onSyncItem,
   onOpenLocalPath,
+  onItemContextMenu,
 }) => {
   return (
     <table className="w-full text-left border-collapse">
@@ -125,8 +136,13 @@ export const FileBrowserTable: React.FC<FileBrowserTableProps> = ({
           return (
             <tr
               key={item.key}
+              onContextMenu={(e) => onItemContextMenu(e, item)}
               className={`group transition-colors ${
-                checked ? "bg-indigo-50/50" : "hover:bg-slate-50/90"
+                checked
+                  ? "bg-indigo-50/50"
+                  : vis.state === "failed"
+                  ? "bg-rose-50/35 hover:bg-rose-50/70"
+                  : "hover:bg-slate-50/90"
               }`}
             >
               {!isViewingLocal && (
@@ -197,6 +213,16 @@ export const FileBrowserTable: React.FC<FileBrowserTableProps> = ({
                       打开
                     </button>
                   )
+                ) : vis.state === "failed" ? (
+                  <button
+                    type="button"
+                    onClick={() => onSyncItem(item, true)}
+                    title={vis.error ? `失败原因：${vis.error}` : "点击重试"}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[12px] font-medium text-rose-700 bg-rose-50 hover:bg-rose-600 hover:text-white transition-colors cursor-pointer"
+                  >
+                    <RotateCw className="w-3 h-3" />
+                    重试
+                  </button>
                 ) : vis.state === "synced" && item.localPath && !item.isDir ? (
                   <button
                     type="button"

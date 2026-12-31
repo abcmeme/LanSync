@@ -68,13 +68,14 @@ export const api = {
   // Sync Operations
   syncAllPeers: () => invoke<string[]>("sync_all_peers"),
 
-  syncPeer: (peerId: string) => invoke<string>("sync_peer", { peerId }),
+  syncPeer: (peerId: string, force = false) =>
+    invoke<string>("sync_peer", { peerId, force }),
 
-  syncPeerFolder: (peerId: string, shareId: string, relPath: string) =>
-    invoke<string>("sync_peer_folder", { peerId, shareId, relPath }),
+  syncPeerFolder: (peerId: string, shareId: string, relPath: string, force = false) =>
+    invoke<string>("sync_peer_folder", { peerId, shareId, relPath, force }),
 
-  syncPeerSelection: (peerId: string, items: SyncSelectionItem[]) =>
-    invoke<string>("sync_peer_selection", { peerId, items }),
+  syncPeerSelection: (peerId: string, items: SyncSelectionItem[], force = false) =>
+    invoke<string>("sync_peer_selection", { peerId, items, force }),
 
   cancelSyncJob: (jobId: string) => invoke<boolean>("cancel_sync_job", { jobId }),
 

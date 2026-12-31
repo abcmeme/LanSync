@@ -106,6 +106,7 @@ export interface SyncSelectionItem {
 }
 
 export interface SyncFileRecord {
+  share_id: string;
   share_name: string;
   rel_path: string;
   size: number;
@@ -187,6 +188,7 @@ export interface UnifiedItem {
 }
 
 export interface ItemSyncVisual {
-  state: "local" | "synced" | "unsynced" | "syncing";
+  state: "local" | "synced" | "unsynced" | "syncing" | "failed";
   pct: number;
+  error?: string;
 }
