@@ -15,17 +15,14 @@ jobs:
       matrix:
         include:
           - platform: macos-latest
-            name: macos-arm64
-            args: "--target aarch64-apple-darwin"
-          - platform: macos-latest
-            name: macos-x64
-            args: "--target x86_64-apple-darwin"
+            name: macos-arm64-and-x64
+            is_macos: true
           - platform: ubuntu-22.04
             name: linux-x64
-            args: ""
+            is_macos: false
           - platform: windows-latest
             name: windows-x64
-            args: ""
+            is_macos: false
 
     runs-on: ${{ matrix.platform }}
     steps:
@@ -39,7 +36,7 @@ jobs:
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+          targets: ${{ matrix.is_macos && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
 
       - name: Install Linux Tauri dependencies
         if: matrix.platform == 'ubuntu-22.04'
@@ -53,7 +50,8 @@ jobs:
       - name: Run core unit tests
         run: cargo test -p lansync-core --lib
 
-      - name: Build Tauri bundle
+      - name: Build & upload Tauri bundle (Windows / Linux)
+        if: ${{ !matrix.is_macos }}
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -64,4 +62,29 @@ jobs:
           releaseBody: "跨平台去中心化局域网文件共享与同步客户端（macOS / Windows / Linux）"
           releaseDraft: false
           prerelease: false
-          args: ${{ matrix.args }}
+
+      - name: Build & upload macOS Apple Silicon (aarch64)
+        if: ${{ matrix.is_macos }}
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: v__VERSION__
+          releaseName: "LanSync v__VERSION__"
+          releaseBody: "跨平台去中心化局域网文件共享与同步客户端（macOS / Windows / Linux）"
+          releaseDraft: false
+          prerelease: false
+          args: "--target aarch64-apple-darwin"
+
+      - name: Build & upload macOS Intel (x86_64)
+        if: ${{ matrix.is_macos }}
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: v__VERSION__
+          releaseName: "LanSync v__VERSION__"
+          releaseBody: "跨平台去中心化局域网文件共享与同步客户端（macOS / Windows / Linux）"
+          releaseDraft: false
+          prerelease: false
+          args: "--target x86_64-apple-darwin"
