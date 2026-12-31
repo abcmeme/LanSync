@@ -1,6 +1,6 @@
 import React from "react";
-import { CheckSquare, Download, FolderOpen, Square } from "lucide-react";
-import type { ItemSyncVisual, UnifiedItem } from "../types";
+import { ArrowDown, ArrowUp, ArrowUpDown, CheckSquare, Download, FolderOpen, Square } from "lucide-react";
+import type { ItemSyncVisual, SortDirection, SortField, UnifiedItem } from "../types";
 import { formatBytes, formatDateTime } from "../utils/format";
 import { FileItemIcon, OwnerTagBadge, SyncStatusIndicator } from "./FileBadges";
 
@@ -10,6 +10,9 @@ interface FileBrowserTableProps {
   showOwnerTags: boolean;
   selectedKeys: Set<string>;
   allSelectableChecked: boolean;
+  sortField: SortField;
+  sortDir: SortDirection;
+  onToggleSort: (field: SortField) => void;
   getItemVisual: (item: UnifiedItem) => ItemSyncVisual;
   onToggleSelect: (key: string) => void;
   onToggleSelectAll: () => void;
@@ -18,12 +21,32 @@ interface FileBrowserTableProps {
   onOpenLocalPath: (path: string) => void;
 }
 
+function SortIcon({
+  active,
+  dir,
+}: {
+  active: boolean;
+  dir: SortDirection;
+}) {
+  if (!active) {
+    return <ArrowUpDown className="w-3 h-3 text-slate-300 group-hover/th:text-slate-500 shrink-0" />;
+  }
+  return dir === "asc" ? (
+    <ArrowUp className="w-3 h-3 text-indigo-600 shrink-0" />
+  ) : (
+    <ArrowDown className="w-3 h-3 text-indigo-600 shrink-0" />
+  );
+}
+
 export const FileBrowserTable: React.FC<FileBrowserTableProps> = ({
   items,
   isViewingLocal,
   showOwnerTags,
   selectedKeys,
   allSelectableChecked,
+  sortField,
+  sortDir,
+  onToggleSort,
   getItemVisual,
   onToggleSelect,
   onToggleSelectAll,
@@ -33,7 +56,7 @@ export const FileBrowserTable: React.FC<FileBrowserTableProps> = ({
 }) => {
   return (
     <table className="w-full text-left border-collapse">
-      <thead className="sticky top-0 bg-slate-50/95 backdrop-blur-xs border-b border-slate-200/80 text-[11.5px] font-semibold text-slate-500">
+      <thead className="sticky top-0 bg-slate-50/95 backdrop-blur-xs border-b border-slate-200/80 text-[11.5px] font-semibold text-slate-500 select-none">
         <tr>
           {!isViewingLocal && (
             <th className="w-10 pl-5 py-2.5">
@@ -51,11 +74,47 @@ export const FileBrowserTable: React.FC<FileBrowserTableProps> = ({
               </button>
             </th>
           )}
-          <th className={`py-2.5 ${isViewingLocal ? "pl-5 pr-2" : "px-2"}`}>名称</th>
+          <th className={`py-2.5 ${isViewingLocal ? "pl-5 pr-2" : "px-2"}`}>
+            <button
+              type="button"
+              onClick={() => onToggleSort("name")}
+              className={`group/th inline-flex items-center gap-1 hover:text-slate-900 cursor-pointer ${
+                sortField === "name" ? "text-indigo-700" : ""
+              }`}
+              title="按名称排序"
+            >
+              <span>名称</span>
+              <SortIcon active={sortField === "name"} dir={sortDir} />
+            </button>
+          </th>
           {showOwnerTags && <th className="py-2.5 px-3 w-36">来源</th>}
           <th className="py-2.5 px-3 w-28">状态</th>
-          <th className="py-2.5 px-3 w-24 text-right">大小</th>
-          <th className="py-2.5 px-3 w-36 text-right">修改时间</th>
+          <th className="py-2.5 px-3 w-24 text-right">
+            <button
+              type="button"
+              onClick={() => onToggleSort("size")}
+              className={`group/th inline-flex items-center justify-end gap-1 ml-auto hover:text-slate-900 cursor-pointer ${
+                sortField === "size" ? "text-indigo-700" : ""
+              }`}
+              title="按文件大小排序"
+            >
+              <span>大小</span>
+              <SortIcon active={sortField === "size"} dir={sortDir} />
+            </button>
+          </th>
+          <th className="py-2.5 px-3 w-40 text-right">
+            <button
+              type="button"
+              onClick={() => onToggleSort("mtime")}
+              className={`group/th inline-flex items-center justify-end gap-1 ml-auto hover:text-slate-900 cursor-pointer ${
+                sortField === "mtime" ? "text-indigo-700" : ""
+              }`}
+              title="按修改时间排序"
+            >
+              <span>修改时间</span>
+              <SortIcon active={sortField === "mtime"} dir={sortDir} />
+            </button>
+          </th>
           <th className="py-2.5 pr-5 pl-3 w-24 text-right">操作</th>
         </tr>
       </thead>

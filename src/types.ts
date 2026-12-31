@@ -152,6 +152,9 @@ export interface ToastMessage {
 
 export type ViewMode = "grid" | "list";
 
+export type SortField = "name" | "mtime" | "size";
+export type SortDirection = "asc" | "desc";
+
 export type SidebarScope =
   | { kind: "mine" }
   | { kind: "all" }

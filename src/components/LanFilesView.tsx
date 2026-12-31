@@ -19,6 +19,8 @@ import type {
   LocalNodeStatus,
   PeerInfo,
   SidebarScope,
+  SortDirection,
+  SortField,
   SyncJobSnapshot,
   SyncSelectionItem,
   UnifiedItem,
@@ -63,6 +65,8 @@ export const LanFilesView: React.FC<LanFilesViewProps> = ({
   onNotifyError,
 }) => {
   const [viewMode, setViewMode] = useState<ViewMode>("grid");
+  const [sortField, setSortField] = useState<SortField>("name");
+  const [sortDir, setSortDir] = useState<SortDirection>("asc");
   const [scope, setScope] = useState<SidebarScope>({ kind: "all" });
   const [drill, setDrill] = useState<DrillContext | null>(null);
   const [items, setItems] = useState<UnifiedItem[]>([]);
@@ -317,13 +321,41 @@ export const LanFilesView: React.FC<LanFilesViewProps> = ({
     [activeJobs]
   );
 
+  const handleToggleSort = (field: SortField) => {
+    if (sortField === field) {
+      setSortDir((prev) => (prev === "asc" ? "desc" : "asc"));
+    } else {
+      setSortField(field);
+      // Default to newest-first for mtime, largest-first for size, A-Z for name
+      setSortDir(field === "name" ? "asc" : "desc");
+    }
+  };
+
   const filteredItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return items;
-    return items.filter(
-      (i) => i.name.toLowerCase().includes(q) || i.ownerName.toLowerCase().includes(q)
-    );
-  }, [items, searchQuery]);
+    const base = q
+      ? items.filter(
+          (i) => i.name.toLowerCase().includes(q) || i.ownerName.toLowerCase().includes(q)
+        )
+      : [...items];
+
+    const factor = sortDir === "asc" ? 1 : -1;
+    base.sort((a, b) => {
+      if (sortField === "mtime") {
+        if (a.mtimeMs !== b.mtimeMs) return (a.mtimeMs - b.mtimeMs) * factor;
+        return a.name.toLowerCase().localeCompare(b.name.toLowerCase(), "zh-CN");
+      }
+      if (sortField === "size") {
+        if (a.isDir !== b.isDir) return a.isDir ? 1 : -1;
+        if (a.size !== b.size) return (a.size - b.size) * factor;
+        return a.name.toLowerCase().localeCompare(b.name.toLowerCase(), "zh-CN");
+      }
+      // Default "name": folders first, then alphabetical
+      if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
+      return a.name.toLowerCase().localeCompare(b.name.toLowerCase(), "zh-CN") * factor;
+    });
+    return base;
+  }, [items, searchQuery, sortField, sortDir]);
 
   const selectableItems = useMemo(
     () => filteredItems.filter((i) => i.source === "peer"),
@@ -732,6 +764,9 @@ export const LanFilesView: React.FC<LanFilesViewProps> = ({
                 allSelectableChecked={
                   selectableItems.length > 0 && selectedKeys.size === selectableItems.length
                 }
+                sortField={sortField}
+                sortDir={sortDir}
+                onToggleSort={handleToggleSort}
                 getItemVisual={getItemVisual}
                 onToggleSelect={toggleSelect}
                 onToggleSelectAll={toggleSelectAll}
