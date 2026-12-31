@@ -188,6 +188,31 @@ async fn test_readonly_browse_manual_sync_progress_and_incremental_skip() {
         "pulled peer folder inside shared folder must not be re-shared outward"
     );
 
+    // Verify local shared browsing on Sender shows its own files (marked synced=true with local_path)
+    // and on Receiver hides the `.lansync-synced` peer backup directory
+    let local_a = node_a.browse_local_tree("").await.unwrap();
+    assert_eq!(local_a.entries.len(), 2);
+    assert!(local_a.entries.iter().all(|e| e.synced && e.local_path.is_some()));
+
+    let local_b = node_b.browse_local_tree("").await.unwrap();
+    assert!(
+        local_b.entries.is_empty(),
+        "local shared browsing should not display synced peer folders"
+    );
+
+    // Verify importing an external file into Receiver's local shared folder works and updates catalog
+    let ext_tmp = tempfile::tempdir().unwrap();
+    let ext_file = ext_tmp.path().join("my_doc.txt");
+    std::fs::write(&ext_file, b"shared from receiver").unwrap();
+    let imported = node_b
+        .import_files_to_shared(vec![ext_file.to_string_lossy().to_string()], "")
+        .await
+        .unwrap();
+    assert_eq!(imported, 1);
+    let local_b_after = node_b.browse_local_tree("").await.unwrap();
+    assert_eq!(local_b_after.entries.len(), 1);
+    assert_eq!(local_b_after.entries[0].name, "my_doc.txt");
+
     // After sync, browse_peer_tree must report synced == true (green dot)
     let root_tree_after = node_b
         .browse_peer_tree(&peer_a.node_id, &share_id, "")

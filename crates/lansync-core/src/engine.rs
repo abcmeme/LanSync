@@ -1,4 +1,6 @@
-use crate::catalog::CatalogSnapshot;
+use crate::catalog::{
+    list_share_tree, resolve_read_only_path, sanitize_path_component, CatalogSnapshot,
+};
 use crate::config::{
     current_os_name, default_config_dir, detect_os_device_name, detect_os_username, AppConfig,
 };
@@ -582,6 +584,133 @@ impl LanSyncEngine {
             .find(|p| p.node_id == peer_id)
             .ok_or_else(|| EngineError::Message("目标设备当前不在线或共享码不匹配".into()))?;
         Ok((peer, cfg, keys))
+    }
+
+    pub async fn browse_local_tree(&self, rel_path: &str) -> Result<RemoteTreeResponse, EngineError> {
+        let share = {
+            let cfg = self.config.read().await;
+            cfg.primary_shared_folder().cloned()
+        }
+        .ok_or_else(|| EngineError::Message("未配置共享文件夹".into()))?;
+
+        let rel = rel_path.to_string();
+        let share_root = PathBuf::from(&share.path);
+        // Allow browsing local shared folder in UI even if outward sharing is paused
+        let mut browsing_share = share.clone();
+        browsing_share.enabled = true;
+
+        let mut tree = tokio::task::spawn_blocking(move || list_share_tree(&browsing_share, &rel))
+            .await
+            .map_err(|e| EngineError::Message(e.to_string()))?
+            .map_err(|e| EngineError::Message(format!("读取本机共享目录失败: {}", e)))?;
+
+        for entry in &mut tree.entries {
+            entry.synced = true;
+            if let Ok((abs_path, _)) = resolve_read_only_path(&share_root, &entry.rel_path) {
+                entry.local_path = Some(abs_path.to_string_lossy().to_string());
+            }
+        }
+        Ok(tree)
+    }
+
+    /// Copy user-selected files into the local shared folder (or a subfolder inside it)
+    /// and immediately rescan & broadcast catalog update.
+    pub async fn import_files_to_shared(
+        &self,
+        source_paths: Vec<String>,
+        target_rel_dir: &str,
+    ) -> Result<u64, EngineError> {
+        if source_paths.is_empty() {
+            return Ok(0);
+        }
+        let share = {
+            let cfg = self.config.read().await;
+            cfg.primary_shared_folder().cloned()
+        }
+        .ok_or_else(|| EngineError::Message("未配置共享文件夹".into()))?;
+
+        let share_root = PathBuf::from(&share.path);
+        std::fs::create_dir_all(&share_root)?;
+
+        let target_dir = if target_rel_dir.trim().is_empty() {
+            std::fs::canonicalize(&share_root)?
+        } else {
+            let (resolved, _) = resolve_read_only_path(&share_root, target_rel_dir)
+                .map_err(|e| EngineError::Message(format!("目标子目录无效: {}", e)))?;
+            if !resolved.is_dir() {
+                return Err(EngineError::Message("目标路径不是目录".into()));
+            }
+            resolved
+        };
+
+        let copied = tokio::task::spawn_blocking(move || -> Result<u64, std::io::Error> {
+            let mut count = 0u64;
+            for src_str in source_paths {
+                let src = PathBuf::from(&src_str);
+                if !src.is_file() {
+                    continue;
+                }
+                let raw_name = src
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_else(|| "file".to_string());
+                let clean_name = sanitize_path_component(&raw_name);
+                let mut dst = target_dir.join(&clean_name);
+
+                // Skip copying onto itself
+                if let (Ok(c_src), Ok(c_dst)) = (std::fs::canonicalize(&src), std::fs::canonicalize(&dst)) {
+                    if c_src == c_dst {
+                        continue;
+                    }
+                }
+
+                // Avoid clobbering existing file by adding numeric suffix
+                if dst.exists() {
+                    let stem = Path::new(&clean_name)
+                        .file_stem()
+                        .map(|s| s.to_string_lossy().to_string())
+                        .unwrap_or_else(|| "file".to_string());
+                    let ext = Path::new(&clean_name)
+                        .extension()
+                        .map(|e| format!(".{}", e.to_string_lossy()))
+                        .unwrap_or_default();
+                    let mut n = 2u32;
+                    loop {
+                        let cand = target_dir.join(format!("{} ({}){}", stem, n, ext));
+                        if !cand.exists() {
+                            dst = cand;
+                            break;
+                        }
+                        n += 1;
+                    }
+                }
+
+                std::fs::copy(&src, &dst)?;
+                count += 1;
+            }
+            Ok(count)
+        })
+        .await
+        .map_err(|e| EngineError::Message(e.to_string()))??;
+
+        if copied > 0 {
+            self.rescan_catalog().await;
+        }
+        Ok(copied)
+    }
+
+    pub async fn sync_all_peers(self: &Arc<Self>) -> Result<Vec<String>, EngineError> {
+        let peers = self.list_peers().await;
+        let mut started = Vec::new();
+        for peer in peers {
+            if peer.is_syncing {
+                continue;
+            }
+            if let Ok(job_id) = self.sync_peer(&peer.node_id).await {
+                started.push(job_id);
+            }
+        }
+        Ok(started)
     }
 
     pub async fn browse_peer_shares(&self, peer_id: &str) -> Result<Vec<RemoteShareInfo>, EngineError> {

@@ -236,6 +236,35 @@ export default function App() {
     await handleUpdateSettings({ downloadDir: picked, syncToSharedFolder: false });
   };
 
+  const handleImportFiles = async (targetRelDir: string) => {
+    try {
+      const picked = await api.pickFiles("选择要放入共享文件夹的文件");
+      if (picked.length === 0) return;
+      const count = await api.importFilesToShared(picked, targetRelDir);
+      setStatus(await api.getStatus());
+      if (count > 0) {
+        pushToast({
+          kind: "success",
+          title: `已添加 ${count} 个文件到我的共享`,
+          description: "已自动广播通知同组局域网电脑",
+        });
+      }
+    } catch (err) {
+      pushToast({ kind: "error", title: "添加文件失败", description: String(err) });
+    }
+  };
+
+  const handleSyncAllPeers = async () => {
+    try {
+      const jobs = await api.syncAllPeers();
+      if (jobs.length === 0) {
+        pushToast({ kind: "info", title: "暂无可同步的在线电脑" });
+      }
+    } catch (err) {
+      pushToast({ kind: "error", title: "无法启动全部同步", description: String(err) });
+    }
+  };
+
   const handleOpenPath = async (path: string) => {
     try {
       await api.openLocalPath(path);
@@ -268,6 +297,7 @@ export default function App() {
                 pushToast({ kind: "error", title: "无法启动同步", description: String(err) });
               }
             }}
+            onSyncAllPeers={handleSyncAllPeers}
             onSyncFolder={async (peerId, shareId, relPath) => {
               try {
                 await api.syncPeerFolder(peerId, shareId, relPath);
@@ -282,6 +312,7 @@ export default function App() {
                 pushToast({ kind: "error", title: "无法启动同步", description: String(err) });
               }
             }}
+            onImportFiles={handleImportFiles}
             onCancelJob={async (jobId) => {
               await api.cancelSyncJob(jobId);
             }}
@@ -290,7 +321,6 @@ export default function App() {
               setStatus(await api.getStatus());
             }}
             onOpenLocalPath={handleOpenPath}
-            onOpenSettings={() => setActiveTab("settings")}
             onNotifyError={(title, description) =>
               pushToast({ kind: "error", title, description })
             }

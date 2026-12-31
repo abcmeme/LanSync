@@ -176,6 +176,40 @@ async fn trigger_broadcast_now(state: State<'_, AppState>) -> Result<(), String>
 }
 
 #[tauri::command]
+async fn browse_local_tree(
+    state: State<'_, AppState>,
+    rel_path: String,
+) -> Result<RemoteTreeResponse, String> {
+    state
+        .engine
+        .browse_local_tree(&rel_path)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn import_files_to_shared(
+    state: State<'_, AppState>,
+    source_paths: Vec<String>,
+    target_rel_dir: String,
+) -> Result<u64, String> {
+    state
+        .engine
+        .import_files_to_shared(source_paths, &target_rel_dir)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn sync_all_peers(state: State<'_, AppState>) -> Result<Vec<String>, String> {
+    state
+        .engine
+        .sync_all_peers()
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn browse_peer_shares(
     state: State<'_, AppState>,
     peer_id: String,
@@ -360,6 +394,9 @@ pub fn run() {
             rescan_catalog,
             list_peers,
             trigger_broadcast_now,
+            browse_local_tree,
+            import_files_to_shared,
+            sync_all_peers,
             browse_peer_shares,
             browse_peer_tree,
             sync_peer,

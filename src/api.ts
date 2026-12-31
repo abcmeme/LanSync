@@ -71,6 +71,14 @@ export const api = {
 
   triggerBroadcastNow: () => invoke<void>("trigger_broadcast_now"),
 
+  browseLocalTree: (relPath: string) =>
+    invoke<RemoteTreeResponse>("browse_local_tree", { relPath }),
+
+  importFilesToShared: (sourcePaths: string[], targetRelDir: string) =>
+    invoke<number>("import_files_to_shared", { sourcePaths, targetRelDir }),
+
+  syncAllPeers: () => invoke<string[]>("sync_all_peers"),
+
   browsePeerShares: (peerId: string) =>
     invoke<RemoteShareInfo[]>("browse_peer_shares", { peerId }),
 
@@ -109,6 +117,21 @@ export const api = {
       return selected;
     }
     return null;
+  },
+
+  pickFiles: async (title: string): Promise<string[]> => {
+    const selected = await openDialog({
+      directory: false,
+      multiple: true,
+      title,
+    });
+    if (Array.isArray(selected)) {
+      return selected.filter((s): s is string => typeof s === "string");
+    }
+    if (typeof selected === "string") {
+      return [selected];
+    }
+    return [];
   },
 
   onPeersUpdated: (cb: (peers: PeerInfo[]) => void): Promise<UnlistenFn> =>
